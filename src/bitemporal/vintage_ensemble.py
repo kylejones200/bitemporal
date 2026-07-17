@@ -144,8 +144,9 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    csv_path = DATA_DIR / "unrate_vintages.csv"
-    s = BitemporalSeries.from_csv(csv_path)
+    from bitemporal.panel import load_unrate_panel
+
+    s = load_unrate_panel(prefer_full=False).series
     ve = VintageEnsemble(s)
 
     cr = ve.coverage_rate(level=0.95)

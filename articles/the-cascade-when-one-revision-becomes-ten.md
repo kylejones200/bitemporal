@@ -1,6 +1,6 @@
 # The Cascade: When One Revision Becomes Ten
 
-*Shell did not lose 30% of its barrels because of bad engineering. It lost them because its data architecture had no mechanism for a revision at the source to propagate honestly to every model that consumed it. Here is what that mechanism looks like.*
+*A source revision does not stop at the source. Using Shell's documented reserve restatement as the source event, here is an illustrative cascade that shows how one changed fact can propagate through every model that consumes it.*
 
 ---
 
@@ -8,9 +8,9 @@ On January 9, 2004, Royal Dutch/Shell announced that it had recategorised 3.9 bi
 
 The company did not pump those barrels and dispose of them. They were physically where they had always been. What changed was Shell's knowledge of whether they counted as proved under SEC Rule 4-10, and that knowledge had been wrong — or at best inconsistent — since the day it was first booked.
 
-This is the fifth article in a series on [bitemporal time series](./the-two-clocks-bitemporal-time-series.md). The [previous article](./reading-the-receipts-why-numbers-revise.md) showed that revisions have types. This one shows why a correctly-typed revision at the source is still not enough if the models downstream from it have no way to replay the world as it was known at any given moment.
+This is the fifth article in a series on [bitemporal time series](./the-two-clocks-bitemporal-time-series.md). The [previous article](./reading-the-receipts-why-numbers-revise.md) showed that revisions have lag classes. This one shows why a correctly stored revision at the source is still not enough if the models downstream from it have no way to replay the world as it was known at any given moment.
 
-All the code is in the [repo](.). The Shell numbers are real.
+All the code is in the [repo](.). The Shell reserve numbers are real. The EUR and NPV nodes are deliberately simplified to demonstrate propagation mechanics; they are not a reconstruction of Shell's internal economics.
 
 ---
 
@@ -18,7 +18,7 @@ All the code is in the [repo](.). The Shell numbers are real.
 
 The reserves restatement itself — the bitemporal event — was painful. What made it catastrophic was everything downstream that had been calculated using the pre-restatement numbers and had no mechanism to update.
 
-A reserves figure of 19.50 billion boe does not sit in a database by itself. It flows into EUR estimates that multiply it by a resource conversion factor. It flows into NPV calculations that discount those EUR estimates at a commodity price and a cost structure. It flows into covenant compliance models that check reserve-replacement ratios. It flows into lending agreements that trigger margin calls when NPV drops below a threshold. It flows into credit ratings that depend on production coverage ratios. Every one of those consumers was, in early 2004, still computing its outputs using 19.50 billion boe as if nothing had happened — not because anyone was hiding the restatement, but because the pipelines had no architecture for "propagate this revision backward through every dependent calculation and restate your conclusions."
+A reserves figure of 19.50 billion boe does not sit in a database by itself. In a real estate it can flow into EUR estimates, NPV calculations, covenant models, reserve-replacement ratios, lending agreements, and credit analysis. The public Shell record documents the reserve restatement; it does not document every downstream model or internal pipeline. The cascade below is therefore a teaching model: if a downstream calculation consumed the pre-restatement reserve estimate, this is the pattern required to replay the calculation as of any knowledge date.
 
 A correctly modelled bitemporal cascade would not have prevented the restatement. But it would have made the propagation mechanical rather than forensic.
 
@@ -67,7 +67,7 @@ proved_reserves bn boe  19.500  15.030   -4.470
 
 ![Shell's 2004 restatement propagating through the model: proved reserves → EUR → NPV](../figures/fig6_cascade_waterfall.png)
 
-The source revised by −4.47 bn boe. EUR — a function of the source — revised by −5.14. NPV — a function of EUR — revised by −$61.7 billion. These numbers flow from the real Shell restatement data; the $12/boe economics multiplier is simplified but structurally correct. The key result is not the specific magnitude. It is that **the cascade propagated automatically, without anyone having to know which downstream models depended on the source**, because the dependency graph was explicit and every node read through the knowledge clock.
+The source revised by −4.47 bn boe. EUR — a function of the source — revised by −5.14. NPV — a function of EUR — revised by −$61.7 billion. The reserve delta is from the public Shell restatement data; the 1.15 EUR factor and $12/boe economics multiplier are illustrative. The key result is not the specific NPV magnitude. It is that **the cascade propagated automatically**, because the dependency graph was explicit and every node read through the knowledge clock.
 
 ---
 
@@ -110,7 +110,7 @@ The common thread: make the dependency explicit, attach a knowledge timestamp to
 
 After the Shell restatement, the SEC, the FSA, and the DOJ all asked variants of the same question: *what did the company report, at what time, and what information did it have at the time it reported?* This is not a legal formulation. It is a bitemporal query: `revision_history("2002-12-31")` — show me every belief this company held about its YE2002 proved reserves, in knowledge order.
 
-Shell's systems could not answer that query mechanically. The answer had to be reconstructed from emails, board minutes, and auditor reports. That reconstruction took months, cost careers, and produced an answer that was only as complete as the documentary record.
+The public record shows that the answer was reconstructed through filings, investigations, emails, board minutes, and auditor reports. I am not claiming the repo reconstructs Shell's internal systems. I am claiming the bitemporal shape of the question is visible: for each reported estimate, what value was known, on what date, and what downstream conclusions depended on it?
 
 A bitemporal dependency graph does not produce a different answer to that question. But it produces the same answer in one line, automatically, at any point in time, for any node in the model. That is not a reporting feature. It is the difference between a data estate that can defend its decisions and one that can only insist on its present.
 
@@ -124,7 +124,7 @@ A bitemporal dependency graph does not produce a different answer to that questi
 4. In production: **dbt lineage, OpenLineage, and event sourcing** all implement this pattern under different names; the two-clock discipline is what connects them.
 5. The question a regulator will eventually ask — *what did you know, and when?* — is a bitemporal query. If your dependency graph cannot answer it mechanically, **your audit trail is a story, not a record**.
 
-Shell's board learned the full extent of the restatement the same way its regulators did: slowly, through reconstruction, months after the facts were knowable. The discipline that prevents that is not complicated. It is a graph, a knowledge date, and the refusal to ever answer a question with more information than you had at the time.
+The Shell record shows why the question matters. The discipline that makes the question mechanically answerable is not complicated: a graph, a knowledge date, and the refusal to ever answer with more information than was available at the time.
 
 ---
 

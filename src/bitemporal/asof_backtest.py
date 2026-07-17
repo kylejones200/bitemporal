@@ -90,6 +90,64 @@ def compare_vintages(
     return flips
 
 
+def leak_score(
+    series: BitemporalSeries,
+    early_vintage: str | None = None,
+    late_vintage: str | None = None,
+) -> dict:
+    """Single-number look-ahead bias between two knowledge dates.
+
+    Compares the series as known on ``early_vintage`` to the series as known
+    on ``late_vintage`` (default: first substantial vintage vs latest).
+
+    The headline ``leak_score_pp`` is the mean absolute revision in percentage
+    points over overlapping periods — what a naive backtest quietly absorbs.
+    """
+    vintages = series.vintages()
+    if len(vintages) < 2:
+        raise ValueError("leak_score needs at least two vintages")
+
+    late = pd.Timestamp(late_vintage) if late_vintage else vintages[-1]
+    if early_vintage:
+        early = pd.Timestamp(early_vintage)
+    else:
+        # Prefer the earliest vintage whose snapshot is "full enough" to compare
+        # against the latest (skips sparse ALFRED anchors like 1990-02-02).
+        latest_n = len(series.snapshot(str(late.date())))
+        threshold = max(24, int(0.5 * latest_n))
+        early = vintages[0]
+        for v in vintages[:-1]:
+            if len(series.snapshot(str(v.date()))) >= threshold:
+                early = v
+                break
+
+    if early >= late:
+        raise ValueError("early_vintage must be strictly before late_vintage")
+
+    early_s = str(early.date())
+    late_s = str(late.date())
+    known = series.snapshot(early_s)
+    latest = series.snapshot(late_s)
+    joined = pd.DataFrame({"known": known, "latest": latest}).dropna()
+    joined["leak"] = joined["latest"] - joined["known"]
+
+    flips = compare_vintages(series, early_s, late_s)
+    abs_leak = joined["leak"].abs()
+    n_revised = int((joined["leak"] != 0).sum())
+
+    return {
+        "early_vintage": early_s,
+        "late_vintage": late_s,
+        "n_periods": int(len(joined)),
+        "n_revised": n_revised,
+        "mean_abs_leak_pp": float(abs_leak.mean()) if len(joined) else float("nan"),
+        "max_abs_leak_pp": float(abs_leak.max()) if len(joined) else float("nan"),
+        "leak_score_pp": float(abs_leak.mean()) if len(joined) else float("nan"),
+        "sahm_flips": int(len(flips)),
+        "sahm_flip_months": [str(pd.Timestamp(i).date()) for i in flips.index],
+    }
+
+
 def _demo() -> None:
     from bitemporal._paths import DATA_DIR
 

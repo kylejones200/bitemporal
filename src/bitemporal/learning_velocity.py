@@ -157,13 +157,27 @@ if __name__ == "__main__":
                          "axes.spines.top": False, "axes.spines.right": False})
 
     from bitemporal.reserves import load_shell_reserves
+    from bitemporal.panel import load_unrate_panel
+    from bitemporal.rtdsm import BENCHMARK, load_rtdsm_panel
 
-    csv_path = DATA_DIR / "unrate_vintages.csv"
-    unrate = BitemporalSeries.from_csv(csv_path)
+    unrate = load_unrate_panel(prefer_full=True).series
     shell  = load_shell_reserves()
 
     ev_unrate = estate_velocity(unrate)
     ev_shell  = estate_velocity(shell)
+
+    rtdsm_rows = []
+    for spec in BENCHMARK:
+        ev = estate_velocity(load_rtdsm_panel(spec.key))
+        hl = ev["half_life_months"].dropna()
+        rtdsm_rows.append(
+            {
+                "key": spec.key,
+                "median_half_life": float(hl.median()) if len(hl) else float("nan"),
+                "pct_12mo": float((hl <= 12).mean()) if len(hl) else float("nan"),
+            }
+        )
+    rtdsm_summary = pd.DataFrame(rtdsm_rows)
 
     print("=== UNRATE estate velocity ===")
     print(ev_unrate.to_string(index=False))
@@ -171,26 +185,21 @@ if __name__ == "__main__":
     print("=== Shell reserves estate velocity ===")
     print(ev_shell.to_string(index=False))
     print()
+    print("=== RTDSM median half-lives ===")
+    print(rtdsm_summary.to_string(index=False))
+    print()
 
     comparison = compare_domains(unrate, shell, labels=["UNRATE", "Shell Reserves"])
     print("=== Domain comparison ===")
     print(comparison.to_string(index=False))
-
-    # --- fig10: convergence curves ---
-    # Left: Shell YE2002 (most data points) -- shows the real step-wise process
-    # Right: UNRATE half-life upper bounds -- all step to 1.0 at lag 60-89 months
 
     shell_ye2002 = BitemporalSeries(
         shell.frame[shell.frame["period"] == pd.Timestamp("2002-12-31")].copy()
     )
     curve_shell = convergence_curve(shell_ye2002, "2002-12-31")
 
-    # Pick a sample of UNRATE periods for the right panel
-    sample_periods = ev_unrate.dropna(subset=["half_life_months"]).head(8)
-
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
-    # Left: Shell YE2002 convergence
     lags = sorted(curve_shell.index)
     ax1.step(lags, [curve_shell[l] for l in lags], where="post",
              color="black", lw=2.2, marker="o", ms=6)
@@ -205,26 +214,22 @@ if __name__ == "__main__":
     ax1.set_title("Shell YE2002 reserves\n(4 restatement events, 10-month window)",
                   fontsize=10, fontweight="normal", pad=10)
 
-    # Right: UNRATE period convergence curves
-    hl_values = ev_unrate["half_life_months"].dropna().values
-    ax2.barh(
-        range(len(hl_values)),
-        hl_values,
-        color="black", height=0.7,
-    )
+    labels = [r["key"].replace("_", " ").title() for _, r in rtdsm_summary.iterrows()]
+    medians = rtdsm_summary["median_half_life"].values
+    ax2.barh(range(len(labels)), medians, color="black", height=0.7)
     ax2.axvline(12, color="#aaaaaa", lw=0.9, ls="--")
-    ax2.text(13, len(hl_values) - 0.5, "12 mo", ha="left", va="top",
+    ax2.text(13, len(labels) - 0.5, "12 mo", ha="left", va="top",
              fontsize=8.5, color="#888888")
+    ax2.set_yticks(range(len(labels)))
+    ax2.set_yticklabels(labels, fontsize=9)
     ax2.spines["left"].set_position(("outward", 8))
     ax2.spines["bottom"].set_position(("outward", 8))
-    ax2.set_xlabel("Half-life upper bound (months)")
-    ax2.set_yticks([])
-    ax2.set_title("UNRATE revised periods\n(upper bounds: panel has 5 vintages)",
+    ax2.set_xlabel("Median half-life (months)")
+    ax2.set_title("RTDSM benchmark\n(median months to 50% of total revision)",
                   fontsize=10, fontweight="normal", pad=10)
 
     fig.suptitle(
-        "Learning velocity: how fast does data converge?\n"
-        "Shell restated within months; UNRATE bounds suggest years",
+        "Learning velocity: fast restatements vs slow macro convergence",
         fontsize=11, fontweight="normal", y=1.02,
     )
     fig.tight_layout()

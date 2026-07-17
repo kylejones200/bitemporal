@@ -6,13 +6,15 @@ The question nobody asks loudly enough is whether those revisions have structure
 
 If revisions are random, preliminary data is an unbiased estimator of the eventual final value. You can use it as-is, knowing that errors will wash out in expectation. But if revisions are structured — systematically positive, autocorrelated, or varying by lag — then every model trained on as-reported data carries a latent bias that compounds quietly over time.
 
-The code in `revision_stats.py` runs three tests against the revision record: a normality test on the distribution, a directional bias test, and a Ljung-Box autocorrelation test.
+The code in `revision_stats.py` runs three exploratory diagnostics against the revision record: a normality test on the distribution, a directional bias test, and a Ljung-Box autocorrelation test.
+
+Exploratory matters. Revision events are not automatically independent observations. Multiple vintages for one period share the same underlying estimate, and a benchmark revision can move many adjacent periods at once. That dependence limits what the p-values can prove.
 
 ---
 
 ## What the revision distribution looks like
 
-The function `revision_distribution(series)` collects every signed delta across all vintage pairs and fits a Gaussian to the result. On the five-vintage UNRATE panel:
+The function `revision_distribution(series)` collects every signed delta across all vintage pairs and fits a Gaussian to the result. On the small UNRATE demonstration panel:
 
 - **n = 26 revision events**
 - **mean = +0.0154 pp** — a slight upward tilt
@@ -38,11 +40,11 @@ On our panel:
 - 11 revisions were downward
 - **Binomial p-value = 0.557**
 
-With p = 0.557, we cannot reject the null. The upward tilt in the mean (+0.0154 pp) is not statistically distinguishable from chance with 26 observations. The BLS, at least across this five-vintage window, does not appear to systematically underestimate or overestimate unemployment.
+With p = 0.557, we cannot reject the null. The upward tilt in the mean (+0.0154 pp) is not statistically distinguishable from chance with 26 observed revision events. That is a weak diagnostic, not a settled finding about BLS bias, because the events come from a sparse panel with repeated periods and shared vintage shocks.
 
 This is the correct result for a well-designed statistical agency. Systematic directional bias would indicate either a methodological flaw or political pressure on preliminary estimates. Neither is apparent here.
 
-The caveat: detecting a bias of 0.015 pp with 26 observations requires enormous statistical power. You would need several hundred revision events before a subtle directional tendency could be distinguished from sampling noise. The ALFRED database, which archives hundreds of BLS vintages going back to 1996, would provide the statistical power to run this test properly.
+The caveat: detecting a bias of 0.015 pp with 26 observations requires enormous statistical power, and those observations should be designed to be as independent as possible. The repo now includes a better no-key benchmark for that: the Philadelphia Fed RTDSM vintage matrices.
 
 ---
 
@@ -62,7 +64,17 @@ On our panel (lags 1–6, max usable given n=26):
 | 4   | 2.392         | 0.664   |
 | 5   | 2.554         | 0.768   |
 
-No lag is significant. There is no detectable autocorrelation structure in the revision sequence. Revisions appear to be approximately independent.
+No lag is significant in this event sequence. That does not prove revisions are independent. It says only that this particular ordering of signed deltas does not show detectable Ljung-Box autocorrelation at these lags.
+
+The cleaner designs are:
+
+1. **First-to-next deltas:** one immediate revision per period.
+2. **First-to-latest deltas:** one total revision per period.
+3. **One observation per period:** no repeated vintage events for the same underlying month or quarter.
+4. **Block bootstrap intervals:** resample by adjacent periods or vintage blocks so benchmark shocks do not masquerade as independent observations.
+5. **Separate tests by horizon:** next-release, one-year-later, and latest-available revisions should not be pooled as one distribution.
+
+That redesign is where the article gets interesting. The current code is enough to show that revision deltas are structured; it is not yet enough to publish strong inferential claims.
 
 ---
 
@@ -87,15 +99,26 @@ This is the honest version of "error bars on preliminary data." It doesn't requi
 
 ## The right dataset for this question
 
-Five vintages is not enough. The findings reported here — no bias, no autocorrelation, discrete ±0.1 distribution — are consistent with a well-behaved BLS series, but they are also consistent with a dataset too small to detect any of these effects.
+Five unemployment vintages are not enough. The findings reported above — no bias, no autocorrelation, discrete ±0.1 distribution — are consistent with a well-behaved BLS series, but they are also consistent with a dataset too small to detect subtle effects.
 
-The proper analysis requires the full ALFRED panel (200+ vintages, covering 1996 to present). With that data:
+The proper analysis needs a vintage corpus. The repo now has one from the Philadelphia Fed RTDSM:
 
-1. The revision distribution becomes continuous — revisions of 0.05pp, 0.15pp, and larger are common over longer horizons.
-2. The directional bias test gains power sufficient to detect a 0.02pp systematic tendency.
-3. The Ljung-Box test can distinguish true independence from low-frequency autocorrelation.
+```
+series                 vintages  revision_events  median_event_delta  q025_event_delta  q975_event_delta
+payrolls                    739            11258                1.0            -258.0             349.6
+industrial_production       764            18399               -0.1             -30.2               2.0
+inflation                   332             1931               -0.01             -0.248             0.252
+real_gdp                    243             4361               87.1             -38.1            1574.8
+```
 
-The `revision_stats.py` functions are ready for that richer dataset. The five-vintage panel shows the structure of the analysis; the ALFRED panel would populate it with statistically meaningful results.
+The lesson changes. UNRATE's demonstration distribution is discrete because the series is rounded to one decimal place and the captured vintages are sparse. RTDSM shows actual revision structure:
+
+1. **Payroll revisions are wide and asymmetric.** Event deltas span hundreds of thousands of jobs in either direction.
+2. **Industrial production has a strong downward historical revision tail** in this vintage corpus.
+3. **Inflation is tighter**, but still not a single ±0.1 mass point.
+4. **GDP-level revisions mix measurement with definitional and base-year changes**, so large positive level shifts are not noise; they are historical restatements of the scale.
+
+The point is not that one p-value settles the matter. The point is that "revision" is not one distribution. It is a family of distributions whose shape depends on the series, the release process, and the vintage horizon. A production system should compute these diagnostics per source rather than assuming every preliminary estimate is unbiased Gaussian noise.
 
 ---
 
@@ -105,14 +128,21 @@ The `revision_stats.py` functions are ready for that richer dataset. The five-vi
 from bitemporal import BitemporalSeries
 from bitemporal.revision_stats import revision_distribution, directional_bias, revision_autocorrelation
 
-s    = BitemporalSeries.from_csv("data/unrate_vintages.csv")
+from bitemporal.panel import load_unrate_panel
+from bitemporal.rtdsm import load_rtdsm_panel
+
+s    = load_unrate_panel(prefer_full=True).series
+payrolls = load_rtdsm_panel("payrolls")
 dist = revision_distribution(s)
 bias = directional_bias(s)
 acf  = revision_autocorrelation(s)
 
+payroll_dist = revision_distribution(payrolls)
+
 print(f"Mean revision: {dist['mean']:+.4f} pp")
 print(f"Bias p-value:  {bias['p_value']:.4f}")
 print(acf)
+print(f"Payroll revision events: {payroll_dist['n']:,}")
 ```
 
 Source: [`revision_stats.py`](../src/bitemporal/revision_stats.py) | [`tests/test_revision_stats.py`](../tests/test_revision_stats.py)

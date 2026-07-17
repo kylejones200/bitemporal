@@ -14,3 +14,8 @@ build/
 htmlcov/
 coverage.xml
 *.cover
+data/unrate_vintages_full.csv
+data/unrate_vintages_alfred.csv
+data/alfred/
+data/rtdsm/
+data/fred/

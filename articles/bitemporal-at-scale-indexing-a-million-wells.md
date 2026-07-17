@@ -106,6 +106,22 @@ DuckDB has startup overhead. At 72,000 rows — roughly 1,000 wells, 24 months, 
 
 The crossover happens around 300,000–500,000 rows. Above that, DuckDB's vectorised columnar execution consistently runs two to three times faster than the pandas groupby path on this laptop. At 5.4 million rows, pandas takes 695ms and DuckDB takes 222ms.
 
+The repo now has a real mid-sized benchmark between the single-series demos and the synthetic well estate: the Philadelphia Fed RTDSM corpus. It is **1,318,945 rows** across six vintage matrices, with the largest two panels — payrolls and industrial production — at **441,222** and **475,227** facts respectively. That lands exactly in the crossover zone where the query pattern stops being a teaching abstraction and starts needing a real execution engine.
+
+On the cached RTDSM parquet files, a single latest-vintage as-of snapshot produced these timings on this laptop:
+
+```
+series                 rows     pandas_s  duckdb_s  speedup
+payrolls               441,222   0.0891    0.0153      5.8×
+industrial_production  475,227   0.0299    0.0141      2.1×
+inflation              261,238   0.0086    0.0199      0.4×
+real_gdp                47,087   0.0031    0.0050      0.6×
+nominal_gdp             47,097   0.0019    0.0044      0.4×
+personal_consumption    47,074   0.0051    0.0041      1.2×
+```
+
+That is the more honest crossover story. DuckDB is already materially faster on the large monthly panels. On the small quarterly panels, pandas is still fine and sometimes faster because the overhead dominates the scan.
+
 At 50 million rows — 75,000 wells, 30 years of monthly production, 3 vintages — the pandas approach on this machine would take roughly six seconds per query. At 500 million rows, it would take a minute. At a billion rows it would not finish at all on anything resembling a reasonable timeout. DuckDB does not escape these constraints, but it starts from a lower baseline and scales more gracefully because it processes data column-by-column rather than row-by-row, and because it can sort and partition without pulling all rows into memory at once.
 
 ---

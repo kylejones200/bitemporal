@@ -12,7 +12,7 @@ from bitemporal.revision_taxonomy import classify_revision, revision_signature
 
 def _toy() -> BitemporalSeries:
     # 2018-01: stable across both vintages (no revision)
-    # 2014-04: 6.3 -> 6.2 (seasonal/benchmark revision)
+    # 2014-04: 6.3 -> 6.2 (long-lag revision)
     df = pd.DataFrame(
         {
             "period": [
@@ -42,14 +42,14 @@ def test_unchanged_period_is_excluded():
     periods = result["period"].tolist()
     assert pd.Timestamp("2018-01-01") not in periods
 
-def test_classify_assigns_benchmark_for_long_lag():
+def test_classify_assigns_long_lag_for_old_revision():
     s = _toy()
     result = classify_revision(s, "2018-03-01", "2025-07-01")
-    # 2014-04 revised with vintage 2025-07: lag ~134 months -> benchmark
-    assert result.iloc[0]["revision_type"] == "benchmark"
+    # 2014-04 revised with vintage 2025-07: lag ~134 months -> long_lag
+    assert result.iloc[0]["revision_lag_class"] == "long_lag"
     assert result.iloc[0]["lag_months"] > 60
 
-def test_seasonal_type_for_medium_lag():
+def test_medium_lag_class():
     df = pd.DataFrame(
         {
             "period": ["2019-06-01", "2019-06-01"],
@@ -60,9 +60,9 @@ def test_seasonal_type_for_medium_lag():
     df.to_csv("/tmp/_toy_seasonal.csv", index=False)
     s = BitemporalSeries.from_csv("/tmp/_toy_seasonal.csv")
     result = classify_revision(s, "2020-01-01", "2022-01-01")
-    # lag = (2022-01) - (2019-06) = 31 months -> seasonal
+    # lag = (2022-01) - (2019-06) = 31 months -> medium_lag
     assert len(result) == 1
-    assert result.iloc[0]["revision_type"] == "seasonal"
+    assert result.iloc[0]["revision_lag_class"] == "medium_lag"
 
 def test_no_revision_returns_empty_frame():
     df = pd.DataFrame(

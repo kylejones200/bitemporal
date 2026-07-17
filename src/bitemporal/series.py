@@ -154,6 +154,8 @@ class BitemporalSeries:
             pd.DataFrame(recs)
             .sort_values("period")
             .reset_index(drop=True)
+        ) if recs else pd.DataFrame(
+            columns=["period", "first_release", "latest", "n_revisions", "total_revision"]
         )
 
     # ------------------------------------------------------------------ #

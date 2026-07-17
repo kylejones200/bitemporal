@@ -8,7 +8,7 @@ Between January 2004 and February 2005, Royal Dutch/Shell deleted **5.87 billion
 
 This is the third piece in a series on **bitemporal time series** — data with two clocks: *when something is true* (valid time) and *when you knew it* (transaction time). The [first article](./the-two-clocks-bitemporal-time-series.md) built the idea on U.S. unemployment, where April 2020 is both 14.7% and 14.8% depending on which clock you read. The [second](./backtesting-without-cheating-bitemporal-asof.md) showed how ignoring the knowledge clock quietly corrupts every backtest. Now I want to take it where I actually live: the subsurface, where the single most important number on the balance sheet — proved reserves — is an estimate that revises, and where almost nobody models the second clock.
 
-All the code and data are in the [repo](.). The Shell numbers are real, pulled from SEC filings and contemporaneous reporting.
+All the code and data are in the [repo](.). The Shell numbers are real, pulled from SEC filings and contemporaneous reporting. The systems lesson is mine: public filings document the sequence of reserve estimates and restatements; they do not let us reconstruct every internal data architecture choice Shell made before the announcement.
 
 ---
 
@@ -18,7 +18,7 @@ Here is the sentence from Article 1, transposed into a key that anyone in upstre
 
 > A proved-reserves figure is not "the reserves of this asset." It is "the **estimated** proved reserves **for** a fixed point in time **as booked on** a particular date."
 
-Drop the second half and you have done what Shell's reporting did for years: treated a moving estimate as a settled fact.
+Drop the second half and you have a one-clock representation of a moving estimate: today's value overwrites yesterday's belief, and the history of what was knowable disappears.
 
 Watch the two clocks separate. "Proved reserves as of December 31, 2002" is a fixed valid-time anchor — that date is over, the hydrocarbons in the ground on that date are a physical reality that will never change. But the *estimate* of how many of them were proved moved, and moved, and moved again:
 
@@ -56,7 +56,7 @@ And that column is never zero. Here is a real reconciliation from a U.S. indepen
  2011  33203.0       2988        3544    14396.0  -1950       -6427  45754.0
 ```
 
-Every single year, prior estimates were revised — `[1964, 3299, 2988]` MBbls — and the closing balances tie exactly to what the company reported. The reconciliation *is* a bitemporal artifact. The "Revisions of previous estimates" line is the knowledge clock, formalized into accounting. The tragedy of the Shell case isn't that reserves revised — reserves always revise — it's that the company treated a structurally bitemporal quantity as if it had one clock, and let the gap between the two clocks grow into a 30% lie.
+Every single year, prior estimates were revised — `[1964, 3299, 2988]` MBbls — and the closing balances tie exactly to what the company reported. The reconciliation *is* a bitemporal artifact. The "Revisions of previous estimates" line is the knowledge clock, formalized into accounting. The lesson of the Shell case is not that reserves revised — reserves always revise. It is that a structurally bitemporal quantity can become dangerous when governance, reporting, or data systems cannot keep the estimate and the history of changing knowledge separate.
 
 ---
 
@@ -125,7 +125,7 @@ For a canonical well knowledge graph — millions of wells, each an entity that 
 4. **Decisions-as-code demand data-as-of:** a subsurface decision rule evaluated on the latest vintage is grading its own hindsight.
 5. Store both clocks and two things you can't otherwise build fall out for free — **auditability as a one-line query** and **learning velocity as a measurable number.**
 
-Shell's barrels never moved. Only the company's knowledge of them did — and because its systems couldn't hold "what we believed, and when," a sequence of honest re-estimations became indistinguishable from a cover-up. The discipline that prevents that is one extra column and the refusal to ever overwrite. In the subsurface, where the most valuable number you publish is an estimate that *will* revise, that discipline isn't bookkeeping hygiene. It's the difference between a data estate that can answer for itself and one that can only insist on its present.
+Shell's barrels never moved. Only the company's knowledge of which barrels qualified as proved did. The public record shows how consequential that knowledge change became; the bitemporal model shows the data discipline that would make such changes explicit, queryable, and auditable. In the subsurface, where the most valuable number you publish is an estimate that *will* revise, that discipline isn't bookkeeping hygiene. It's the difference between a data estate that can answer for itself and one that can only insist on its present.
 
 ---
 

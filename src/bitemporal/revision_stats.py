@@ -166,72 +166,77 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    csv_path = DATA_DIR / "unrate_vintages.csv"
-    s = BitemporalSeries.from_csv(csv_path)
+    from bitemporal.panel import load_unrate_panel
+    from bitemporal.revision_taxonomy import revision_events
+    from bitemporal.rtdsm import load_rtdsm_panel
 
-    dist = revision_distribution(s)
-    bias = directional_bias(s)
-    acf  = revision_autocorrelation(s)
+    unrate = load_unrate_panel(prefer_full=False).series
+    inflation = load_rtdsm_panel("inflation")
 
-    print("=== Revision distribution ===")
+    dist = revision_distribution(unrate)
+    bias = directional_bias(unrate)
+    acf  = revision_autocorrelation(unrate)
+    infl_events = revision_events(inflation)
+    infl_deltas = infl_events["delta"].dropna().values
+
+    print("=== UNRATE revision distribution ===")
     print(f"  n           : {dist['n']}")
     print(f"  mean        : {dist['mean']:+.4f} pp")
     print(f"  std         : {dist['std']:.4f} pp")
-    print(f"  skew        : {dist['skew']:.4f}")
-    print(f"  kurtosis    : {dist['kurtosis']:.4f}")
     print(f"  Gaussian fit: μ={dist['norm_fit_mu']:+.4f}, σ={dist['norm_fit_sigma']:.4f}")
     print(f"  Normality   : stat={dist['normality_stat']:.3f}, p={dist['normality_p']:.4f}")
     print()
-    print("=== Directional bias ===")
-    print(f"  n_positive        : {bias['n_positive']}")
-    print(f"  n_negative        : {bias['n_negative']}")
-    print(f"  fraction positive : {bias['fraction_positive']:.3f}")
+    print("=== Directional bias (UNRATE demo) ===")
     print(f"  binomial p-value  : {bias['p_value']:.4f}")
-    print(f"  bias direction    : {bias['bias_direction']}")
     print()
-    print("=== Ljung-Box autocorrelation ===")
-    if not acf.empty:
-        print(acf.round(4).to_string())
-    else:
-        print("  (insufficient observations)")
+    print(f"=== RTDSM inflation event deltas: n={len(infl_deltas):,} ===")
 
-    # --- fig8: histogram of revision deltas with Gaussian overlay ---
+    fig, (ax_demo, ax_rtdsm) = plt.subplots(1, 2, figsize=(12, 5))
+
     deltas = dist["deltas"]
-
-    fig, ax = plt.subplots(figsize=(9, 5))
-
-    # For a discrete distribution {-0.1, +0.1}, draw a true histogram
-    # with one bar per value and color code by direction.
     n_neg = (deltas < 0).sum()
     n_pos = (deltas > 0).sum()
-    ax.bar([-0.1], [n_neg], width=0.04, color="black",  label=f"Downward ({n_neg})")
-    ax.bar([+0.1], [n_pos], width=0.04, color="#888888", label=f"Upward ({n_pos})")
-
-    # Gaussian overlay (scaled to match bar heights)
+    ax_demo.bar([-0.1], [n_neg], width=0.04, color="black", label=f"Downward ({n_neg})")
+    ax_demo.bar([+0.1], [n_pos], width=0.04, color="#888888", label=f"Upward ({n_pos})")
     x = np.linspace(-0.25, 0.25, 300)
     pdf = stats.norm.pdf(x, dist["norm_fit_mu"], dist["norm_fit_sigma"])
-    scale = dist["n"] * 0.04          # bar_width × n gives roughly correct area
-    ax.plot(x, pdf * scale, color="#444444", lw=1.5, ls="--",
-            label=f"Gaussian fit (μ={dist['norm_fit_mu']:+.3f}, σ={dist['norm_fit_sigma']:.3f})")
-
-    p_str = f"p = {bias['p_value']:.3f}" if bias["p_value"] < 0.999 else "p > 0.999"
-    ax.text(0.97, 0.95,
-            f"Directional bias test\n{p_str}  (n = {bias['n_positive']+bias['n_negative']})",
-            transform=ax.transAxes, ha="right", va="top",
-            fontsize=9, color="#444444")
-
-    ax.spines["left"].set_position(("outward", 8))
-    ax.spines["bottom"].set_position(("outward", 8))
-    ax.set_xlabel("Revision delta (percentage points)")
-    ax.set_ylabel("Count")
-    ax.set_xlim(-0.25, 0.25)
-    ax.set_title(
-        "Revision distribution: U.S. unemployment rate (5-vintage panel)\n"
-        "All revisions lie at ±0.1 pp — the BLS reporting precision boundary",
-        fontsize=11, fontweight="normal", pad=14,
+    scale = dist["n"] * 0.04
+    ax_demo.plot(
+        x,
+        pdf * scale,
+        color="#444444",
+        lw=1.5,
+        ls="--",
+        label=f"Gaussian fit (μ={dist['norm_fit_mu']:+.3f})",
     )
-    ax.legend(frameon=False, fontsize=9)
+    ax_demo.set_xlim(-0.25, 0.25)
+    ax_demo.set_xlabel("Revision delta (pp)")
+    ax_demo.set_ylabel("Count")
+    ax_demo.set_title("UNRATE demo\n(discrete ±0.1 pp)", fontsize=10, fontweight="normal", pad=10)
+    ax_demo.legend(frameon=False, fontsize=8)
+
+    ax_rtdsm.hist(infl_deltas, bins=40, color="black", edgecolor="white", lw=0.4)
+    ax_rtdsm.axvline(0, color="#cccccc", lw=0.8)
+    ax_rtdsm.set_xlabel("Event-level revision delta (index points)")
+    ax_rtdsm.set_ylabel("Count")
+    ax_rtdsm.set_title(
+        f"RTDSM inflation\n({len(infl_deltas):,} events, 332 vintages)",
+        fontsize=10,
+        fontweight="normal",
+        pad=10,
+    )
+
+    for ax in (ax_demo, ax_rtdsm):
+        ax.spines["left"].set_position(("outward", 8))
+        ax.spines["bottom"].set_position(("outward", 8))
+
+    fig.suptitle(
+        "Revision is not one distribution",
+        fontsize=11,
+        fontweight="normal",
+        y=1.02,
+    )
     fig.tight_layout()
     out = FIGURES_DIR / "fig8_revision_distribution.png"
-    fig.savefig(out, dpi=130)
+    fig.savefig(out, dpi=130, bbox_inches="tight")
     print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

@@ -10,7 +10,7 @@ It is also no longer the number.
 
 Pull the same series from FRED today and April 2020 reads **14.8%**. Nobody lied. Nobody fat-fingered a cell. The number changed because economic data — like almost all operational data — has two clocks running at once, and most of us only ever look at one of them.
 
-This is the first of two articles on **bitemporal time series**: data that tracks not just *when something was true* but *when we knew it*. In this one I'll build the mental model and a working engine from real U.S. unemployment vintages. In the [second](./backtesting-without-cheating-bitemporal-asof.md) I'll show why getting this wrong quietly corrupts every backtest you've ever run, and how to do as-of joins that don't cheat.
+This is the first article in a series on **bitemporal time series**: data that tracks not just *when something was true* but *when we knew it*. In this one I'll build the mental model and a working engine from real U.S. unemployment vintages. In the [second](./backtesting-without-cheating-bitemporal-asof.md) I'll show why getting this wrong quietly corrupts every backtest you've ever run, and how to do as-of joins that don't cheat.
 
 All the code and data are in the repo. It runs on real numbers, not toy data.
 
@@ -71,6 +71,8 @@ period   first_release  latest  total_revision
 
 Here's the trap. If you're a careful analyst who *only* keeps the latest vintage — the responsible-sounding thing to do — you have quietly destroyed your ability to answer the single most important question in any retrospective: **"what did we actually know at the time?"** You've kept the answer and burned the receipts.
 
+The unemployment example is deliberately small because the point is easier to see when the numbers fit on a page. The repo now also carries a Philadelphia Fed Real-Time Data Set for Macroeconomists benchmark: six vintage matrices, **1,318,945 bitemporal facts**, **43,113 revision events**, and **3,708 revised periods** across GDP, payrolls, industrial production, consumption, and inflation. Same data model. Much richer evidence.
+
 ---
 
 ## Building a series that remembers
@@ -122,10 +124,12 @@ The two methods are the whole philosophy:
 
 `snapshot` answers the bigger question: *"reconstruct the complete series as it physically existed on this date."* It's `as_of` applied to every period at once — the dataset, frozen and time-traveled.
 
-Run it against the real panel:
+Run it against the demonstration panel:
 
 ```python
-s = BitemporalSeries.from_csv("data/unrate_vintages.csv")
+from bitemporal.panel import load_unrate_panel
+
+s = load_unrate_panel(prefer_full=True).series
 
 s.as_of("2020-04-01", "2020-06-01")   # 14.7  — what June-2020-you saw
 s.as_of("2020-04-01", "2025-12-01")   # 14.8  — what today-you sees
@@ -189,29 +193,18 @@ import pandas_datareader.data as web
 unrate = web.DataReader("UNRATE", "fred", "1948-01-01")   # the current series
 ```
 
-That's the right tool for "give me the series as it stands today." But notice what it *can't* do: under the hood it requests `fredgraph.csv?id=UNRATE` and passes no vintage parameter, so it only ever returns the **latest** revision. It hands you one clock. For the bitemporal history — every value as it was once known — you need ALFRED's realtime parameters.
+That's the right tool for "give me the series as it stands today." But notice what it *can't* do: under the hood it requests `fredgraph.csv?id=UNRATE` and passes no vintage parameter, so it only ever returns the **latest** revision. It hands you one clock.
 
-To pull the *full* revision history — dozens of vintages back to 1960 — you need a free FRED API key and one request. FRED returns each observation as a `(date, realtime_start, realtime_end, value)` tuple, which *is* a bitemporal panel: the value was the official answer for `date` during the knowledge window `[realtime_start, realtime_end]`.
+For bitemporal history without a FRED key, the Philadelphia Fed RTDSM is the clean benchmark source. Each workbook is already a vintage matrix: rows are observation periods, columns are knowledge dates. The repo turns those matrices into the same `(period, vintage_date, value)` table:
 
 ```python
-import requests, pandas as pd
+from bitemporal.rtdsm import load_rtdsm_panel
 
-def fetch_vintages_api(series_id, api_key):
-    r = requests.get("https://api.stlouisfed.org/fred/series/observations",
-        params={"series_id": series_id, "api_key": api_key, "file_type": "json",
-                "realtime_start": "1900-01-01", "realtime_end": "9999-12-31"})
-    obs = pd.DataFrame(r.json()["observations"])
-    obs = obs[obs.value != "."]                 # FRED's missing sentinel
-    return pd.DataFrame({
-        "period":       pd.to_datetime(obs.date),
-        "vintage_date": pd.to_datetime(obs.realtime_start),  # when it became known
-        "value":        pd.to_numeric(obs.value),
-    })
-
-df = fetch_vintages_api("UNRATE", api_key="YOUR_KEY")
+gdp = load_rtdsm_panel("real_gdp")
+gdp.as_of("2008-10-01", "2009-02-15")   # real GDP as known in mid-Q1 2009
 ```
 
-Drop that frame into `BitemporalSeries` and every method above works unchanged, at full resolution. The repo wraps all three routes in `src/bitemporal/fetch_vintages.py`: `fetch_current` (the `pandas_datareader` one-liner, latest vintage), `fetch_vintages_api` (keyed, full history), and a keyless path that adds the `vintage_date` parameter `pandas_datareader` leaves out, one snapshot at a time.
+If you specifically need ALFRED's full vintage list for a FRED series, the repo can still enumerate `fred/series/vintagedates` with a FRED API key. But the default FRED path is intentionally keyless: `pandas_datareader.data as web` for the latest series, and RTDSM for broad no-key vintage history.
 
 ---
 

@@ -4,13 +4,48 @@
 
 ---
 
-In the [first article](./the-two-clocks-bitemporal-time-series.md) I made one claim and built an engine to back it up: every operational number is an event in two times — *when it was true* (valid time) and *when you knew it* (transaction time). We stored real U.S. unemployment vintages as `(period, vintage_date, value)` triples and could reconstruct exactly what anyone believed on any past date.
+We stored real U.S. unemployment vintages as `(period, vintage_date, value)` triples and could reconstruct exactly what anyone believed on any past date.
 
 That was the easy half. This is the half that costs people money.
 
-Because once you have two clocks, a brutal question follows: **every backtest, every "what would this strategy have done" analysis, every model evaluated on historical data — which clock was it reading?** Almost always, the answer is the wrong one. And the bias only ever runs in the flattering direction.
+Because once you have two clocks, a brutal question follows: every backtest, every "what would this strategy have done" analysis, every model evaluated on historical data — which clock was it reading? Almost always, the answer is the wrong one. And the bias only ever runs in the flattering direction.
 
 All the code and data are in the [repo](.). It runs on real numbers.
+
+---
+
+## The audit result
+
+The shortest version of the article is one command:
+
+```bash
+bitemporal audit examples/sample_backtest.csv --demo --threshold 4.8
+```
+
+And one verdict:
+
+```text
+Your backtest used 14 values that were unavailable or revised after prediction time.
+  impossible features   3  (not yet published)
+  revised features      11  (used the future value)
+
+Reported accuracy:  93.75%
+As-known accuracy:  81.25%
+
+86% of profitable decisions depended on revised or unavailable data (6/7).
+2 triggers fired before the underlying data was published.
+
+VERDICT: FAIL — used future information
+```
+
+That is the difference between explaining look-ahead bias and detecting it. The auditor reconstructs the value each row could have known on its `decision_date`, compares it to the value the backtest actually used, recomputes the metric on the as-known values, and emits an attestation you can put in CI.
+
+```bash
+bitemporal audit my_backtest.csv --threshold 0.5 \
+    --attest attestation.json --detail rows.csv --strict
+```
+
+`--strict` exits non-zero when the audit fails. That turns point-in-time correctness from a guideline into a gate.
 
 ---
 
@@ -53,7 +88,7 @@ def asof_join(decisions, series):
     return out
 ```
 
-`leak` is the whole point. It is, literally, the quantity of future knowledge that a naive backtest would have smuggled into each decision. Run it against the real vintage panel and three rows tell the entire story:
+`leak` is the whole point. It is, literally, the quantity of future knowledge that a naive backtest would have smuggled into each decision. Run it against the unemployment demo panel and three rows tell the entire story:
 
 ```
 decision_date     period  known_value  latest_value  leak
@@ -72,7 +107,7 @@ Read those rows slowly, because each one is a different lesson.
 
 The discipline that closes the leak is a one-word rule: **always join on the knowledge clock, never on the world clock.**
 
-Every one of those leaks is a real revision sitting in the panel — here is the full set of them, each a ±0.1pp correction that a naive backtest would read as if it had always been there:
+Every one of those leaks is a real revision sitting in the panel — here is the demo set of them, each a ±0.1pp correction that a naive backtest would read as if it had always been there:
 
 ![The 26 real revisions between vintages, each ±0.1 percentage point](../figures/fig2_revision_deltas.png)
 
@@ -114,7 +149,7 @@ Look at July 2024: a gap of **exactly 0.50**. The rule fires on the equality. Th
 
 ---
 
-## Being honest about what three vintages can and can't show
+## Being honest about what UNRATE can and can't show
 
 Here is where I have to be straight with you instead of selling the demo, because the integrity of this whole exercise depends on it.
 
@@ -125,16 +160,33 @@ No Sahm-trigger month flips between these two vintages on the
 overlapping window -- the revisions are real but sub-threshold here.
 ```
 
-No flip. And I'm showing you that result rather than burying it. The three real vintages I captured differ only by ±0.1pp in scattered months, and none of those revisions happen to land on a Sahm boundary in the overlap. The revisions are real; they just aren't, in this particular three-vintage panel, large enough or positioned to tip the indicator.
+No flip. And I'm showing you that result rather than burying it. The unemployment demo differs only by ±0.1pp in scattered months, and none of those revisions happen to land on a Sahm boundary in the overlap. The revisions are real; they just aren't, in this particular panel, large enough or positioned to tip the indicator.
 
-So am I claiming a problem that doesn't exist? No — and the distinction matters. The leak is **provably present** in the as-of join above: the same period genuinely reads 4.2 then and 4.3 now. What the three-vintage panel can't do is manufacture a dramatic signal-flip it didn't contain. To see borderline triggers actually flip, you need the *full* FRED vintage panel — dozens of vintages, many at single-month resolution around revision events — not three snapshots. The repo's `bitemporal.fetch_vintages` pulls exactly that with a free API key:
+So am I claiming a problem that doesn't exist? No — and the distinction matters. The leak is **provably present** in the as-of join above: the same period genuinely reads 4.2 then and 4.3 now. What the UNRATE demo can't do is manufacture a dramatic signal-flip it didn't contain.
 
-```python
-# full revision history: every (date, realtime_start, realtime_end, value)
-df = fetch_vintages_api("UNRATE", api_key="YOUR_KEY")
+The stronger benchmark is now in the repo: the Philadelphia Fed's Real-Time Data Set for Macroeconomists. It gives you complete vintage matrices without a FRED API key. The six panels currently cached under `data/rtdsm/` contain **1,318,945 facts**, **43,113 revision events**, and **3,708 revised periods**:
+
+```
+series                 vintages  revision_events  revised_periods
+real_gdp                    243             4361              314
+nominal_gdp                 243             3126              314
+payrolls                    739            11258             1044
+industrial_production       764            18399             1285
+personal_consumption        243             4038              314
+inflation                   332             1931              437
 ```
 
-The methodology is the asset here, and it's correct at any resolution. The three-vintage demo proves the leak exists and is measurable. The full panel is where you'd go to quantify how often it changes a verdict. **Claiming more than your data shows is its own kind of look-ahead bias — pretending to know something you haven't actually measured.** I'd rather hand you a true small result and the tool to scale it than a flashy one you can't reproduce.
+That is the right arena for reversal discovery: define a decision rule, run it on the latest value and on the as-known value, and search for `decision(latest) != decision(as_known)`. UNRATE explains the bug. RTDSM gives you enough surface area to find where the bug changes a conclusion.
+
+If you specifically want ALFRED's full vintage list for a FRED series, the repo can enumerate `fred/series/vintagedates` when a FRED API key is available:
+
+```python
+from bitemporal.fetch_vintages import fetch_vintage_panel
+
+df = fetch_vintage_panel("UNRATE", api_key="YOUR_KEY")
+```
+
+But for no-key vintage history, `bitemporal fetch --rtdsm` is the better next command. The methodology is the asset here, and it's correct at any resolution. The demo proves the leak exists and is measurable. The benchmark corpus is where you quantify how often it changes a verdict. **Claiming more than your data shows is its own kind of look-ahead bias — pretending to know something you haven't actually measured.** I'd rather hand you a true small result and the tool to scale it than a flashy one you can't reproduce.
 
 ---
 
@@ -195,12 +247,12 @@ And the audit question is the one that should keep you honest: when someone asks
 2. The honest operation is an **as-of join** on the knowledge clock; the `leak` column measures exactly how much future you'd otherwise smuggle in.
 3. Thresholds make small revisions decisive — a 0.1-point nudge across a 0.50 Sahm boundary flips the verdict, not the value.
 4. Store it **append-only** as validity intervals (SCD2): close the old row, open a new one, never overwrite.
-5. Feature stores, SQL `SYSTEM_TIME`, and lakehouse time-travel are all the same discipline wearing production clothes.
+5. UNRATE shows the bug; RTDSM gives you enough vintages to search for real decision reversals.
 
 The cost is one join done correctly and the refusal to ever overwrite. The payoff is a backtest that tells you what would actually have happened — and an answer, on demand, to the only question that matters after something goes wrong: *what did we know, and when did we know it?*
 
 ---
 
-*Part 1: [The Two Clocks — A Field Guide to Bitemporal Time Series](./the-two-clocks-bitemporal-time-series.md).*
+*Related: [Your Backtest Used Information From the Future](./your-backtest-used-information-from-the-future.md). Part 1: [The Two Clocks — A Field Guide to Bitemporal Time Series](./the-two-clocks-bitemporal-time-series.md).*
 
 *Code and data: the [`bitemporal-time-series`](.) repo. Real U.S. unemployment vintages, a dependency-light engine, an as-of backtester, the Sahm indicator, tests, and a live FRED fetcher.*

@@ -2,69 +2,101 @@
 fetch_vintages.py
 =================
 Pull *real* data straight from the source of record: FRED / ALFRED at the
-St. Louis Fed. Three paths, in order of how you'll usually reach for them.
+St. Louis Fed.
 
-0) fetch_current  -- the cleanest way to pull a series, via pandas_datareader:
-       import pandas_datareader.data as web
-       web.DataReader("UNRATE", "fred", start, end)
-   One line, no API key, returns a tidy DataFrame. IMPORTANT for this repo:
-   pandas_datareader's FRED reader requests `fredgraph.csv?id=<series>` and
-   passes *no* realtime/vintage parameters, so it returns the LATEST VINTAGE
-   ONLY. It is perfect for "give me the current series" and useless for "give
-   me what was known on date X." For the bitemporal history you need (A) or (B).
+**Default (no API key)** — ``pandas_datareader.data as web``::
 
-A) fetch_vintages_api  -- the canonical bitemporal route. Needs a free FRED API
-   key (https://fred.stlouisfed.org/docs/api/api_key.html). One request returns
-   the entire revision history as (date, realtime_start, realtime_end, value)
-   tuples -- exactly a bitemporal panel: `value` was the believed number for
-   `date` during the knowledge window [realtime_start, realtime_end].
+    import pandas_datareader.data as web
+    web.DataReader("UNRATE", "fred", start, end)
 
-B) fetch_vintages_keyless -- no key required. Hits the same public fredgraph CSV
-   endpoint as pandas_datareader, but adds the `&vintage_date=` parameter that
-   pandas_datareader omits, once per vintage date you ask for. Slower and
-   coarser, but needs no credentials.
+That is :func:`fetch_fred` / :func:`fetch_current`. It returns the *latest*
+vintage only. For revision history without a key, use Philly Fed RTDSM
+(``bitemporal fetch --rtdsm``). For ALFRED's complete vintage list, set
+``FRED_API_KEY`` and use :func:`fetch_vintage_panel` / ``--alfred``.
 
-All bitemporal paths return a tidy DataFrame [period, vintage_date, value] that
-drops straight into BitemporalSeries (``from bitemporal import BitemporalSeries``).
+Keyed ALFRED path (optional):
+  enumerate every vintage via ``fred/series/vintagedates``, then batch
+  ``series/observations`` with ``vintage_dates`` + ``output_type=2``.
 
-    df = fetch_vintages_api("UNRATE", api_key=os.environ["FRED_API_KEY"])
-    df.to_csv("data/unrate_vintages_full.csv", index=False)
+Keyless multi-snapshot fallback:
+  hit the same public ``fredgraph.csv`` endpoint as pandas_datareader, but
+  add ``&vintage_date=`` once per requested knowledge date.
 
-Note: install with `pip install pandas_datareader`. Some pandas_datareader
-releases break on import against very recent pandas (a `deprecate_kwarg`
-TypeError); if you hit it, pin a compatible pandas or use path (B), which only
-needs `requests`.
+All bitemporal paths return a tidy DataFrame [period, vintage_date, value]
+that drops into ``BitemporalSeries``.
 """
 
 from __future__ import annotations
 
 import io
 import os
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import pandas as pd
 import requests
 
+from bitemporal._paths import DATA_DIR
+
+FRED_API = "https://api.stlouisfed.org/fred"
+FRED_OBSERVATIONS = f"{FRED_API}/series/observations"
+FRED_VINTAGEDATES = f"{FRED_API}/series/vintagedates"
+FREDGRAPH = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+
+ALFRED_DIR = DATA_DIR / "alfred"
+
+# Revision-prone series where as-known vs latest can flip a decision rule.
+REVISION_SERIES: tuple[str, ...] = (
+    "UNRATE",
+    "PAYEMS",
+    "GDPC1",
+    "INDPRO",
+    "RSAFS",
+    "HOUST",
+    "PCEPILFE",
+    "JTSJOL",
+    "DSPIC96",
+)
+
 
 # --------------------------------------------------------------------- #
-# 0) pandas_datareader: the cleanest pull of the CURRENT series
+# 0) pandas_datareader: default FRED pull — no API key
 # --------------------------------------------------------------------- #
+def fetch_fred(
+    series_id: str | Sequence[str],
+    start: str = "1948-01-01",
+    end: str | None = None,
+) -> pd.DataFrame:
+    """Pull FRED series via ``pandas_datareader.data as web`` — no API key.
+
+    Uses the public FRED CSV graph endpoint under the hood::
+
+        import pandas_datareader.data as web
+        web.DataReader("UNRATE", "fred", start, end)
+
+    Returns the *current* vintage only (what FRED shows today). For revision
+    history use Philly Fed RTDSM (``bitemporal fetch --rtdsm``) or the optional
+    keyed ALFRED path (``--alfred``).
+    """
+    import pandas_datareader.data as web
+
+    frame = web.DataReader(series_id, "fred", start, end)
+    if isinstance(series_id, str):
+        frame = frame[[series_id]]
+    return frame
+
+
 def fetch_current(
     series_id: str,
     start: str = "1948-01-01",
     end: str | None = None,
 ) -> pd.DataFrame:
-    """Latest vintage of `series_id` via pandas_datareader -- the easy path.
+    """Latest vintage of `series_id` as tidy ``[period, vintage_date, value]``.
 
-    Returns a tidy [period, vintage_date, value] frame so it matches the other
-    fetchers, but be honest about what it is: `vintage_date` is stamped as
-    *today*, because pandas_datareader can only ever hand you the current
-    revision. Do not mistake this for revision history -- use it as the
-    "latest" leg and pair it with fetch_vintages_api/keyless for the past.
+    Wrapper around :func:`fetch_fred`. ``vintage_date`` is stamped as *today*
+    because pandas_datareader can only hand you the current revision.
     """
-    import pandas_datareader.data as web  # optional dependency
-
-    s = web.DataReader(series_id, "fred", start, end)  # current vintage only
-    s = s[series_id].dropna()
+    s = fetch_fred(series_id, start=start, end=end)[series_id].dropna()
     return pd.DataFrame(
         {
             "period": pd.to_datetime(s.index),
@@ -73,26 +105,150 @@ def fetch_current(
         }
     ).reset_index(drop=True)
 
-FRED_API = "https://api.stlouisfed.org/fred/series/observations"
-FREDGRAPH = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-
 
 # --------------------------------------------------------------------- #
-# A) keyed API: full revision history in one call
+# A) keyed API: enumerate vintage dates, then batch-fetch snapshots
 # --------------------------------------------------------------------- #
+def get_vintage_dates(
+    series_id: str,
+    api_key: str,
+    *,
+    start: str = "1990-01-01",
+    end: str = "9999-12-31",
+    limit: int = 10_000,
+    timeout: int = 60,
+) -> list[str]:
+    """Every ALFRED date when `series_id` gained or changed values."""
+    response = requests.get(
+        FRED_VINTAGEDATES,
+        params={
+            "series_id": series_id,
+            "api_key": api_key,
+            "file_type": "json",
+            "realtime_start": start,
+            "realtime_end": end,
+            "limit": limit,
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    dates = payload.get("vintage_dates")
+    if not dates:
+        raise ValueError(
+            f"no vintage dates returned for {series_id} "
+            f"(realtime_start={start}, realtime_end={end})"
+        )
+    return list(dates)
+
+
+def batched(values: Sequence[str], size: int) -> Iterable[list[str]]:
+    """Yield consecutive batches; size must stay within FRED vintage limits."""
+    if size < 1:
+        raise ValueError("batch size must be >= 1")
+    for index in range(0, len(values), size):
+        yield list(values[index : index + size])
+
+
+def _tidy_observations(observations: list[dict]) -> pd.DataFrame:
+    if not observations:
+        return pd.DataFrame(columns=["period", "vintage_date", "value"])
+
+    frame = pd.DataFrame(observations)
+    # output_type=2 returns realtime_start as the vintage; some shapes use
+    # an explicit vintage_date column — accept either.
+    vintage_col = (
+        "realtime_start" if "realtime_start" in frame.columns else "vintage_date"
+    )
+    panel = pd.DataFrame(
+        {
+            "period": pd.to_datetime(frame["date"]),
+            "vintage_date": pd.to_datetime(frame[vintage_col]),
+            "value": pd.to_numeric(frame["value"], errors="coerce"),
+        }
+    )
+    return (
+        panel.dropna(subset=["value"])
+        .drop_duplicates(["period", "vintage_date"], keep="last")
+        .sort_values(["period", "vintage_date"])
+        .reset_index(drop=True)
+    )
+
+
+def fetch_vintage_panel(
+    series_id: str,
+    api_key: str,
+    *,
+    observation_start: str = "1948-01-01",
+    vintage_start: str = "1990-01-01",
+    vintage_end: str = "9999-12-31",
+    batch_size: int = 100,
+    output_type: int = 2,
+    timeout: int = 60,
+) -> pd.DataFrame:
+    """Full ALFRED panel: every enumerated vintage × observation period.
+
+    Uses ``series/vintagedates`` then batched ``series/observations`` with
+    ``vintage_dates`` and ``output_type=2`` (all observations as known on each
+    vintage). Batch size is configurable because FRED's per-request vintage
+    limit varies by series and format (often 100–2000 for JSON).
+
+    ``output_type=4`` is initial-release only — useful for first-print studies,
+    not for as-of reconstruction of the full knowledge state.
+    """
+    vintage_dates = get_vintage_dates(
+        series_id,
+        api_key,
+        start=vintage_start,
+        end=vintage_end,
+        timeout=timeout,
+    )
+
+    frames: list[pd.DataFrame] = []
+    for batch in batched(vintage_dates, batch_size):
+        response = requests.get(
+            FRED_OBSERVATIONS,
+            params={
+                "series_id": series_id,
+                "api_key": api_key,
+                "file_type": "json",
+                "observation_start": observation_start,
+                "vintage_dates": ",".join(batch),
+                "output_type": output_type,
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        frames.append(_tidy_observations(response.json().get("observations", [])))
+
+    if not frames:
+        return pd.DataFrame(columns=["period", "vintage_date", "value"])
+
+    return (
+        pd.concat(frames, ignore_index=True)
+        .drop_duplicates(["period", "vintage_date"], keep="last")
+        .sort_values(["period", "vintage_date"])
+        .reset_index(drop=True)
+    )
+
+
+# Back-compat alias used in earlier drafts / docs.
+get_vintage_panel = fetch_vintage_panel
+
+
 def fetch_vintages_api(
     series_id: str,
     api_key: str,
     observation_start: str = "1948-01-01",
     realtime_start: str = "1900-01-01",
     realtime_end: str = "9999-12-31",
-    timeout: int = 30,
+    timeout: int = 60,
 ) -> pd.DataFrame:
-    """Return the complete bitemporal panel for `series_id` from FRED.
+    """Compact revision history via a realtime-window observations request.
 
-    Spanning realtime_start..realtime_end over all of history makes FRED return
-    every revision. We map each revision to the date it first became known
-    (realtime_start), giving tidy (period, vintage_date, value) rows.
+    Prefer ``fetch_vintage_panel`` when you want an explicit knowledge-state
+    snapshot for every ALFRED vintage date. This path remains useful as a
+    denser SCD2-style alternative (one row per revision interval).
     """
     params = {
         "series_id": series_id,
@@ -102,25 +258,82 @@ def fetch_vintages_api(
         "realtime_start": realtime_start,
         "realtime_end": realtime_end,
     }
-    resp = requests.get(FRED_API, params=params, timeout=timeout)
+    resp = requests.get(FRED_OBSERVATIONS, params=params, timeout=timeout)
     resp.raise_for_status()
-    obs = resp.json()["observations"]
+    return _tidy_observations(resp.json().get("observations", []))
 
-    df = pd.DataFrame(obs)
-    df = df[df["value"] != "."]  # FRED's missing-value sentinel
-    out = pd.DataFrame(
-        {
-            "period": pd.to_datetime(df["date"]),
-            # realtime_start is the moment this value became the official answer
-            "vintage_date": pd.to_datetime(df["realtime_start"]),
-            "value": pd.to_numeric(df["value"], errors="coerce"),
-        }
-    ).dropna(subset=["value"])
-    return (
-        out.sort_values(["period", "vintage_date"])
-        .drop_duplicates(["period", "vintage_date"], keep="last")
-        .reset_index(drop=True)
-    )
+
+def alfred_panel_path(series_id: str, *, ext: str = "parquet") -> Path:
+    return ALFRED_DIR / f"{series_id.lower()}_full_vintages.{ext}"
+
+
+def write_alfred_panel(
+    panel: pd.DataFrame,
+    series_id: str,
+    *,
+    prefer_parquet: bool = True,
+) -> Path:
+    """Write tidy panel under data/alfred/; parquet when pyarrow is available."""
+    ALFRED_DIR.mkdir(parents=True, exist_ok=True)
+    out = panel.copy()
+    if "value" in out.columns and series_id.upper() == "UNRATE" and "unrate" not in out.columns:
+        # Keep UNRATE cache readable by older loaders that expect `unrate`.
+        out = out.rename(columns={"value": "unrate"})
+        value_col = "unrate"
+    else:
+        value_col = "value" if "value" in out.columns else "unrate"
+
+    keep = [c for c in ("period", "vintage_date", value_col) if c in out.columns]
+    out = out[keep]
+
+    if prefer_parquet:
+        path = alfred_panel_path(series_id, ext="parquet")
+        try:
+            out.to_parquet(path, index=False)
+            return path
+        except (ImportError, ValueError):
+            pass
+
+    path = alfred_panel_path(series_id, ext="csv")
+    out.to_csv(path, index=False)
+    return path
+
+
+def fetch_alfred_corpus(
+    series_ids: Sequence[str] | None = None,
+    *,
+    api_key: str | None = None,
+    observation_start: str = "1948-01-01",
+    vintage_start: str = "1990-01-01",
+    batch_size: int = 100,
+    write: bool = True,
+) -> dict[str, pd.DataFrame]:
+    """Fetch a revision-prone ALFRED corpus (default: REVISION_SERIES)."""
+    key = api_key or os.environ.get("FRED_API_KEY")
+    if not key:
+        raise EnvironmentError(
+            "FRED_API_KEY is required for ALFRED corpus fetch "
+            "(https://fred.stlouisfed.org/docs/api/api_key.html)"
+        )
+
+    ids = list(series_ids) if series_ids is not None else list(REVISION_SERIES)
+    result: dict[str, pd.DataFrame] = {}
+    for series_id in ids:
+        panel = fetch_vintage_panel(
+            series_id,
+            key,
+            observation_start=observation_start,
+            vintage_start=vintage_start,
+            batch_size=batch_size,
+        )
+        result[series_id] = panel
+        if write:
+            path = write_alfred_panel(panel, series_id)
+            print(
+                f"{series_id}: {len(panel):,} facts, "
+                f"{panel['vintage_date'].nunique()} vintages -> {path}"
+            )
+    return result
 
 
 # --------------------------------------------------------------------- #
@@ -165,33 +378,51 @@ def fetch_vintages_keyless(
 
 # --------------------------------------------------------------------- #
 if __name__ == "__main__":
-    # the easy one-liner first: current series via pandas_datareader
+    # Default path: pandas_datareader — no API key.
     try:
-        cur = fetch_current("UNRATE")
-        print(
-            f"fetch_current -> latest UNRATE vintage: {len(cur):,} months, "
-            f"last = {cur['period'].max():%Y-%m} @ {cur['value'].iloc[-1]}"
-        )
-    except Exception as e:  # offline, or pandas_datareader/pandas version clash
-        print(f"(skipped fetch_current: {type(e).__name__}: {e})")
+        import pandas_datareader.data as web
 
-    key = os.environ.get("FRED_API_KEY")
-    if key:
-        print("Fetching the full UNRATE revision history from FRED ...")
-        df = fetch_vintages_api("UNRATE", api_key=key)
-        from bitemporal._paths import DATA_DIR
-
-        out = DATA_DIR / "unrate_vintages_full.csv"
-        df.to_csv(out, index=False)
+        raw = web.DataReader("UNRATE", "fred", "1948-01-01")
         print(
-            f"wrote {len(df):,} facts across "
-            f"{df['vintage_date'].nunique()} vintages -> {out.relative_to(DATA_DIR.parent)}"
+            f"web.DataReader('UNRATE', 'fred', …) -> "
+            f"{len(raw):,} months, last = {raw.index.max():%Y-%m} "
+            f"@ {raw['UNRATE'].iloc[-1]}"
         )
-    else:
-        print("No FRED_API_KEY set. Demonstrating the keyless route instead.")
-        print("Get a free key at https://fred.stlouisfed.org/docs/api/api_key.html")
+    except Exception as e:
+        print(f"(skipped web.DataReader: {type(e).__name__}: {e})")
+
+    from bitemporal.panel import refresh_with_pandas_datareader
+
+    print("Refreshing UNRATE panel via pandas_datareader (no API key) …")
+    try:
+        panel = refresh_with_pandas_datareader()
+        print(
+            f"wrote {panel.n_facts:,} facts across {panel.n_vintages} vintages "
+            f"-> {panel.path}"
+        )
+        print(
+            "April 2020 as known 2020-06-01:",
+            panel.series.as_of("2020-04-01", "2020-06-01"),
+            "→ latest:",
+            panel.series.latest("2020-04-01"),
+        )
+    except Exception as e:
+        print(f"(refresh failed: {type(e).__name__}: {e})")
+        print("Falling back to a three-vintage keyless demo stack.")
         df = fetch_vintages_keyless(
             "UNRATE",
             ["2018-02-02", "2020-05-08", "2025-07-03"],
         )
         print(df.groupby("vintage_date")["period"].agg(["count", "max"]))
+
+    # Optional: full ALFRED history when explicitly keyed.
+    key = os.environ.get("FRED_API_KEY")
+    if key:
+        print("FRED_API_KEY set — also fetching full ALFRED revision history …")
+        df = fetch_vintage_panel("UNRATE", api_key=key)
+        out = write_alfred_panel(df, "UNRATE")
+        print(
+            f"wrote {len(df):,} ALFRED facts across "
+            f"{df['vintage_date'].nunique()} vintages -> {out}"
+        )
+

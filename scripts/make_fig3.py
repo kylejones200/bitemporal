@@ -4,8 +4,10 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
-from bitemporal import BitemporalSeries
+import pandas as pd
+
 from bitemporal.asof_backtest import sahm_trigger
+from bitemporal.panel import load_unrate_panel
 
 mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                      "axes.spines.top": False, "axes.spines.right": False})
@@ -13,8 +15,9 @@ mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT  = REPO_ROOT / "figures" / "fig3_series_sahm.png"
 
-s = BitemporalSeries.from_csv(REPO_ROOT / "data" / "unrate_vintages.csv")
-latest = s.snapshot("2025-07-03")
+s = load_unrate_panel(prefer_full=True).series
+latest_vintage = s.vintages()[-1]
+latest = s.snapshot(str(latest_vintage.date()))
 sahm   = sahm_trigger(latest)
 fired  = sahm[sahm["triggered"]]
 
@@ -31,13 +34,13 @@ ax.spines["left"].set_position(("outward", 8))
 ax.spines["bottom"].set_position(("outward", 8))
 
 # 50-year intervals + final year
-import pandas as pd
 ax.set_xticks([pd.Timestamp("1948-01-01"),
                pd.Timestamp("1998-01-01"),
-               pd.Timestamp("2025-06-01")])
+               latest.index.max()])
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 ax.set_ylabel("Unemployment rate (%)")
-ax.set_title("U.S. unemployment, 1948–2025\n(tick marks: months the Sahm rule fired)",
+ax.set_title(f"U.S. unemployment, 1948–{latest.index.max():%Y}\n"
+             "(tick marks: months the Sahm rule fired)",
              fontsize=11, fontweight="normal", pad=14)
 
 fig.tight_layout()

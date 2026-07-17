@@ -1,6 +1,6 @@
 """
-bitemporal.py
-=============
+series.py
+=========
 A small, dependency-light engine for bitemporal time series.
 
 A bitemporal fact carries two independent clocks:
@@ -212,10 +212,9 @@ class BitemporalSeries:
 # tiny CLI so the module is runnable on its own
 # ---------------------------------------------------------------------- #
 if __name__ == "__main__":
-    import os
+    from bitemporal._paths import DATA_DIR
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    csv_path = os.path.join(here, "data", "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     s = BitemporalSeries.from_csv(csv_path)
     print(s, "\n")
 

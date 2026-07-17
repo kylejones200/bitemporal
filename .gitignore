@@ -9,3 +9,8 @@ dist/
 build/
 .DS_Store
 *.zip
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.cover

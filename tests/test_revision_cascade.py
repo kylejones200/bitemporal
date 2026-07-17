@@ -5,16 +5,10 @@ test_revision_cascade.py -- run with:  python3 -m pytest tests/ -q
 
 from __future__ import annotations
 
-import os
-import sys
-
 import pandas as pd
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from bitemporal import BitemporalSeries
-from revision_cascade import DependencyGraph, DerivedNode, SourceNode, shell_cascade
-
+from bitemporal.revision_cascade import DependencyGraph, DerivedNode, SourceNode, shell_cascade
 
 def _toy_series() -> BitemporalSeries:
     # Three vintages of the same period: 100 -> 90 -> 85
@@ -28,7 +22,6 @@ def _toy_series() -> BitemporalSeries:
     df.to_csv("/tmp/_toy_cascade.csv", index=False)
     return BitemporalSeries.from_csv("/tmp/_toy_cascade.csv")
 
-
 def test_source_node_respects_knowledge_date():
     s = _toy_series()
     g = DependencyGraph()
@@ -37,13 +30,11 @@ def test_source_node_respects_knowledge_date():
     assert g.value_at("root", "2002-06-01") == 90.0
     assert g.value_at("root", "2003-06-01") == 85.0
 
-
 def test_source_node_returns_none_before_first_vintage():
     s = _toy_series()
     g = DependencyGraph()
     g.add_source(SourceNode("root", s, "2000-12-31", "units"))
     assert g.value_at("root", "2000-06-01") is None
-
 
 def test_derived_node_propagates_transform():
     s = _toy_series()
@@ -53,7 +44,6 @@ def test_derived_node_propagates_transform():
     assert g.value_at("doubled", "2001-06-01") == 200.0
     assert g.value_at("doubled", "2002-06-01") == 180.0
 
-
 def test_chained_derived_nodes():
     s = _toy_series()
     g = DependencyGraph()
@@ -62,7 +52,6 @@ def test_chained_derived_nodes():
     g.add_derived(DerivedNode("end", parent="mid", transform=lambda x: x + 5))
     # end = (100 * 1.1) + 5 = 115
     assert abs(g.value_at("end", "2001-06-01") - 115.0) < 0.01
-
 
 def test_diff_cascade_captures_source_delta():
     s = _toy_series()
@@ -74,7 +63,6 @@ def test_diff_cascade_captures_source_delta():
     assert row["after"] == 90.0
     assert abs(row["delta"] - (-10.0)) < 1e-6
 
-
 def test_diff_cascade_propagates_to_derived():
     s = _toy_series()
     g = DependencyGraph()
@@ -85,20 +73,17 @@ def test_diff_cascade_propagates_to_derived():
     # root: 100 -> 90, scaled: 200 -> 180, delta = -20
     assert abs(row["delta"] - (-20.0)) < 1e-6
 
-
 def test_shell_cascade_reserves_fall_after_restatement():
     g = shell_cascade()
     before = g.propagate("2003-09-01")
     after = g.propagate("2004-05-01")
     assert before["proved_reserves"] > after["proved_reserves"]
 
-
 def test_shell_cascade_eur_always_exceeds_reserves():
     g = shell_cascade()
     for kd in ["2003-09-01", "2004-02-01", "2004-05-01"]:
         vals = g.propagate(kd)
         assert vals["eur"] > vals["proved_reserves"]
-
 
 def test_shell_cascade_npv_moves_with_eur():
     g = shell_cascade()
@@ -108,14 +93,12 @@ def test_shell_cascade_npv_moves_with_eur():
     # NPV = EUR * 12, so npv_delta should be ~12 * eur_delta
     assert abs(npv_delta - eur_delta * 12.0) < 0.1
 
-
 def _run_all() -> None:
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
         fn()
         print(f"  PASS  {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
-
 
 if __name__ == "__main__":
     _run_all()

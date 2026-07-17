@@ -1,19 +1,19 @@
 """make_fig3.py -- U.S. unemployment 1948-2025 with Sahm rule firing marks."""
-import os
+from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
 from bitemporal import BitemporalSeries
-from asof_backtest import sahm_trigger
+from bitemporal.asof_backtest import sahm_trigger
 
 mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                      "axes.spines.top": False, "axes.spines.right": False})
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT  = os.path.join(HERE, "figures", "fig3_series_sahm.png")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OUT  = REPO_ROOT / "figures" / "fig3_series_sahm.png"
 
-s = BitemporalSeries.from_csv(os.path.join(HERE, "data", "unrate_vintages.csv"))
+s = BitemporalSeries.from_csv(REPO_ROOT / "data" / "unrate_vintages.csv")
 latest = s.snapshot("2025-07-03")
 sahm   = sahm_trigger(latest)
 fired  = sahm[sahm["triggered"]]
@@ -42,4 +42,4 @@ ax.set_title("U.S. unemployment, 1948–2025\n(tick marks: months the Sahm rule 
 
 fig.tight_layout()
 fig.savefig(OUT, dpi=130)
-print("wrote", os.path.relpath(OUT))
+print("wrote", OUT.relative_to(REPO_ROOT))

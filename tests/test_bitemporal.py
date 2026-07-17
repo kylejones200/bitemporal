@@ -1,6 +1,6 @@
 """
-test_bitemporal.py -- run with:  python3 -m pytest src/test_bitemporal.py -q
-                       or simply: python3 src/test_bitemporal.py
+test_bitemporal.py -- run with:  python3 -m pytest tests/ -q
+                       or simply: python3 -m pytest tests/test_bitemporal.py -q
 """
 
 from __future__ import annotations

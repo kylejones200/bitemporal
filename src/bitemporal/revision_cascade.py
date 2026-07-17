@@ -31,17 +31,14 @@ Functions:
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 import pandas as pd
 
-from bitemporal import BitemporalSeries
-from reserves import load_shell_reserves
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import FIGURES_DIR
+from bitemporal.reserves import load_shell_reserves
+from bitemporal.series import BitemporalSeries
 
 
 # ------------------------------------------------------------------ #
@@ -249,6 +246,6 @@ if __name__ == "__main__":
         "(as known on 2003-09-01 vs 2004-05-01)",
         fontsize=11, fontweight="normal")
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig6_cascade_waterfall.png")
+    out = FIGURES_DIR / "fig6_cascade_waterfall.png"
     fig.savefig(out, dpi=130)
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

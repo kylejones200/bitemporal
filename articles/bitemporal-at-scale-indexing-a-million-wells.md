@@ -85,7 +85,7 @@ This is `snapshot(knowledge_date)` from `BitemporalSeries`, expressed in SQL and
 Using a synthetic production panel calibrated to U.S. unconventional operators — log-normal initial production, Arps hyperbolic decline, 2% vintage-to-vintage revision noise:
 
 ```python
-from bitemporal_duckdb import benchmark_naive_vs_duckdb
+from bitemporal.duckdb_backend import benchmark_naive_vs_duckdb
 results = benchmark_naive_vs_duckdb(sizes=[200, 1_000, 5_000, 20_000, 75_000])
 ```
 

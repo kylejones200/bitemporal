@@ -127,7 +127,7 @@ overlapping window -- the revisions are real but sub-threshold here.
 
 No flip. And I'm showing you that result rather than burying it. The three real vintages I captured differ only by ±0.1pp in scattered months, and none of those revisions happen to land on a Sahm boundary in the overlap. The revisions are real; they just aren't, in this particular three-vintage panel, large enough or positioned to tip the indicator.
 
-So am I claiming a problem that doesn't exist? No — and the distinction matters. The leak is **provably present** in the as-of join above: the same period genuinely reads 4.2 then and 4.3 now. What the three-vintage panel can't do is manufacture a dramatic signal-flip it didn't contain. To see borderline triggers actually flip, you need the *full* FRED vintage panel — dozens of vintages, many at single-month resolution around revision events — not three snapshots. The repo's `fetch_vintages.py` pulls exactly that with a free API key:
+So am I claiming a problem that doesn't exist? No — and the distinction matters. The leak is **provably present** in the as-of join above: the same period genuinely reads 4.2 then and 4.3 now. What the three-vintage panel can't do is manufacture a dramatic signal-flip it didn't contain. To see borderline triggers actually flip, you need the *full* FRED vintage panel — dozens of vintages, many at single-month resolution around revision events — not three snapshots. The repo's `bitemporal.fetch_vintages` pulls exactly that with a free API key:
 
 ```python
 # full revision history: every (date, realtime_start, realtime_end, value)

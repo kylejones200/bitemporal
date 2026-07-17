@@ -87,7 +87,7 @@ period,      vintage_date,  unrate
 1990-01-01,  1996-03-08,    5.4
 ```
 
-That's the whole data model. Two keys, one value. Every interesting bitemporal operation is a query over this table. Here is the engine, trimmed to its spine (full version in `src/bitemporal.py`):
+That's the whole data model. Two keys, one value. Every interesting bitemporal operation is a query over this table. Here is the engine, trimmed to its spine (full version in `src/bitemporal/series.py`):
 
 ```python
 from dataclasses import dataclass
@@ -211,7 +211,7 @@ def fetch_vintages_api(series_id, api_key):
 df = fetch_vintages_api("UNRATE", api_key="YOUR_KEY")
 ```
 
-Drop that frame into `BitemporalSeries` and every method above works unchanged, at full resolution. The repo wraps all three routes in `src/fetch_vintages.py`: `fetch_current` (the `pandas_datareader` one-liner, latest vintage), `fetch_vintages_api` (keyed, full history), and a keyless path that adds the `vintage_date` parameter `pandas_datareader` leaves out, one snapshot at a time.
+Drop that frame into `BitemporalSeries` and every method above works unchanged, at full resolution. The repo wraps all three routes in `src/bitemporal/fetch_vintages.py`: `fetch_current` (the `pandas_datareader` one-liner, latest vintage), `fetch_vintages_api` (keyed, full history), and a keyless path that adds the `vintage_date` parameter `pandas_datareader` leaves out, one snapshot at a time.
 
 ---
 

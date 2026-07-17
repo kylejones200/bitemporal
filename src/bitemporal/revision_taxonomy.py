@@ -25,15 +25,10 @@ Functions:
 
 from __future__ import annotations
 
-import os
-
 import pandas as pd
 
-from bitemporal import BitemporalSeries
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data")
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import DATA_DIR, FIGURES_DIR
+from bitemporal.series import BitemporalSeries
 
 
 def _lag_months(period: pd.Timestamp, knowledge_date: pd.Timestamp) -> int:
@@ -126,7 +121,7 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    csv_path = os.path.join(DATA, "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     s = BitemporalSeries.from_csv(csv_path)
 
     sig = revision_signature(s)
@@ -164,6 +159,6 @@ if __name__ == "__main__":
                  fontsize=11, fontweight="normal", pad=14)
     ax.legend(frameon=False, fontsize=9)
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig5_revision_signature.png")
+    out = FIGURES_DIR / "fig5_revision_signature.png"
     fig.savefig(out, dpi=130)
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

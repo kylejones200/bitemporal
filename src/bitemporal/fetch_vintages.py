@@ -25,7 +25,7 @@ B) fetch_vintages_keyless -- no key required. Hits the same public fredgraph CSV
    coarser, but needs no credentials.
 
 All bitemporal paths return a tidy DataFrame [period, vintage_date, value] that
-drops straight into bitemporal.BitemporalSeries.
+drops straight into BitemporalSeries (``from bitemporal import BitemporalSeries``).
 
     df = fetch_vintages_api("UNRATE", api_key=os.environ["FRED_API_KEY"])
     df.to_csv("data/unrate_vintages_full.csv", index=False)
@@ -179,13 +179,13 @@ if __name__ == "__main__":
     if key:
         print("Fetching the full UNRATE revision history from FRED ...")
         df = fetch_vintages_api("UNRATE", api_key=key)
-        out = os.path.join(
-            os.path.dirname(__file__), "..", "data", "unrate_vintages_full.csv"
-        )
+        from bitemporal._paths import DATA_DIR
+
+        out = DATA_DIR / "unrate_vintages_full.csv"
         df.to_csv(out, index=False)
         print(
             f"wrote {len(df):,} facts across "
-            f"{df['vintage_date'].nunique()} vintages -> {os.path.relpath(out)}"
+            f"{df['vintage_date'].nunique()} vintages -> {out.relative_to(DATA_DIR.parent)}"
         )
     else:
         print("No FRED_API_KEY set. Demonstrating the keyless route instead.")

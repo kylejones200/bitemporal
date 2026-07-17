@@ -30,18 +30,15 @@ Functions (used by VintageEnsemble and available standalone):
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from bitemporal import BitemporalSeries
-from revision_stats import revision_distribution
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import DATA_DIR, FIGURES_DIR
+from bitemporal.revision_stats import revision_distribution
+from bitemporal.series import BitemporalSeries
 
 
 @dataclass
@@ -147,7 +144,7 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    csv_path = os.path.join(HERE, "data", "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     s = BitemporalSeries.from_csv(csv_path)
     ve = VintageEnsemble(s)
 
@@ -218,6 +215,6 @@ if __name__ == "__main__":
     )
     ax.legend(frameon=False, fontsize=9)
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig9_vintage_fan.png")
+    out = FIGURES_DIR / "fig9_vintage_fan.png"
     fig.savefig(out, dpi=130)
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

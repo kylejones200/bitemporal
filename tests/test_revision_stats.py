@@ -1,13 +1,11 @@
-"""Tests for revision_stats.py."""
+"""Tests for bitemporal.revision_stats."""
 import os
-import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bitemporal import BitemporalSeries
-from revision_stats import (
+from bitemporal.revision_stats import (
     revision_distribution,
     directional_bias,
     revision_autocorrelation,

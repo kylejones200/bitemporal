@@ -1,6 +1,6 @@
 """
-bitemporal_duckdb.py
-====================
+duckdb_backend.py
+=================
 From pedagogical to production: DuckDB as a bitemporal engine at scale.
 
 BitemporalSeries.as_of() is O(n) per period -- it scans the full panel for
@@ -35,7 +35,6 @@ identity key, `ORDER BY vintage_date DESC`, take row 1.
 
 from __future__ import annotations
 
-import os
 import time
 from typing import Sequence
 
@@ -43,8 +42,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import FIGURES_DIR
 
 
 # ------------------------------------------------------------------ #
@@ -244,8 +242,8 @@ if __name__ == "__main__":
                  fontsize=11, fontweight="normal", pad=14)
     ax.legend(frameon=False, fontsize=9)
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig7_scale_benchmark.png")
+    out = FIGURES_DIR / "fig7_scale_benchmark.png"
     fig.savefig(out, dpi=130)
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")
     print("\nFull results:")
     print(results.to_string(index=False))

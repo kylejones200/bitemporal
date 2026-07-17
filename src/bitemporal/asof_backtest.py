@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from bitemporal import BitemporalSeries
+from bitemporal.series import BitemporalSeries
 
 
 # --------------------------------------------------------------------- #
@@ -91,10 +91,9 @@ def compare_vintages(
 
 
 def _demo() -> None:
-    import os
+    from bitemporal._paths import DATA_DIR
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    csv_path = os.path.join(here, "data", "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     s = BitemporalSeries.from_csv(csv_path)
 
     print("=" * 64)
@@ -122,7 +121,7 @@ def _demo() -> None:
         print("No Sahm-trigger month flips between these two vintages on the")
         print("overlapping window -- the revisions are real but sub-threshold here.")
         print("(With the full monthly FRED vintage panel, borderline triggers do")
-        print(" flip; see fetch_vintages.py to reproduce at full resolution.)")
+        print(" flip; see bitemporal.fetch_vintages to reproduce at full resolution.)")
     else:
         print(flips.to_string())
 

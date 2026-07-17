@@ -1,13 +1,11 @@
-"""Tests for vintage_ensemble.py."""
+"""Tests for bitemporal.vintage_ensemble."""
 import os
-import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bitemporal import BitemporalSeries
-from vintage_ensemble import VintageEnsemble
+from bitemporal.vintage_ensemble import VintageEnsemble
 
 HERE = os.path.dirname(__file__)
 CSV  = os.path.join(HERE, "..", "data", "unrate_vintages.csv")

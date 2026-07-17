@@ -29,18 +29,16 @@ The output, data/unrate_vintages.csv, is a tidy long table:
     period, vintage_date, unrate, source
 
 To regenerate the *full* multi-vintage panel (dozens of vintages back to 1960)
-straight from the source of record, run src/fetch_vintages.py with a free FRED
-API key instead. This script is the offline, fully-reproducible equivalent for
-the three anchor vintages.
+straight from the source of record, run ``python -m bitemporal.fetch_vintages``
+with a free FRED API key instead. This script is the offline, fully-reproducible
+equivalent for the three anchor vintages.
 """
 
 from __future__ import annotations
 
 import csv
-import os
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data")
+from bitemporal._paths import DATA_DIR
 
 # (raw file, vintage_date, human-readable source)
 VINTAGES = [
@@ -80,7 +78,7 @@ def _read_vintage(path: str) -> dict[str, float]:
 def build() -> list[tuple[str, str, float, str]]:
     rows: list[tuple[str, str, float, str]] = []
     for fname, vintage_date, source in VINTAGES:
-        series = _read_vintage(os.path.join(DATA, fname))
+        series = _read_vintage(DATA_DIR / fname)
         for period, unrate in series.items():
             rows.append((period, vintage_date, unrate, source))
     rows.extend(DOCUMENTED)
@@ -91,7 +89,7 @@ def build() -> list[tuple[str, str, float, str]]:
 
 def main() -> None:
     rows = build()
-    out_path = os.path.join(DATA, "unrate_vintages.csv")
+    out_path = DATA_DIR / "unrate_vintages.csv"
     with open(out_path, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["period", "vintage_date", "unrate", "source"])
@@ -99,7 +97,7 @@ def main() -> None:
 
     periods = {r[0] for r in rows}
     vintages = sorted({r[1] for r in rows})
-    print(f"wrote {len(rows):,} rows -> {os.path.relpath(out_path)}")
+    print(f"wrote {len(rows):,} rows -> {out_path.relative_to(DATA_DIR.parent)}")
     print(f"  distinct periods : {len(periods):,}")
     print(f"  vintages         : {', '.join(vintages)}")
 

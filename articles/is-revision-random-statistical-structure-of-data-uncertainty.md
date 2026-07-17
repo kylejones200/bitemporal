@@ -71,7 +71,7 @@ No lag is significant. There is no detectable autocorrelation structure in the r
 The `confidence_band(series, knowledge_date, level)` function packages these findings into an operational tool. For any snapshot date, it returns the current published values with an empirical confidence interval derived from the historical revision distribution:
 
 ```python
-from revision_stats import confidence_band
+from bitemporal.revision_stats import confidence_band
 
 band = confidence_band(s, "2018-02-02", level=0.95)
 # period, point_estimate, lower, upper
@@ -103,7 +103,7 @@ The `revision_stats.py` functions are ready for that richer dataset. The five-vi
 
 ```python
 from bitemporal import BitemporalSeries
-from revision_stats import revision_distribution, directional_bias, revision_autocorrelation
+from bitemporal.revision_stats import revision_distribution, directional_bias, revision_autocorrelation
 
 s    = BitemporalSeries.from_csv("data/unrate_vintages.csv")
 dist = revision_distribution(s)
@@ -115,4 +115,4 @@ print(f"Bias p-value:  {bias['p_value']:.4f}")
 print(acf)
 ```
 
-Source: [`revision_stats.py`](../revision_stats.py) | [`tests/test_revision_stats.py`](../tests/test_revision_stats.py)
+Source: [`revision_stats.py`](../src/bitemporal/revision_stats.py) | [`tests/test_revision_stats.py`](../tests/test_revision_stats.py)

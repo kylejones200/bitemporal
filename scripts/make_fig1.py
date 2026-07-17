@@ -1,5 +1,5 @@
 """make_fig1.py -- Fan of vintages: the same six years seen from three moments."""
-import os
+from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
@@ -10,10 +10,10 @@ from bitemporal import BitemporalSeries
 mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                      "axes.spines.top": False, "axes.spines.right": False})
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT  = os.path.join(HERE, "figures", "fig1_fan_of_vintages.png")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OUT  = REPO_ROOT / "figures" / "fig1_fan_of_vintages.png"
 
-s = BitemporalSeries.from_csv(os.path.join(HERE, "data", "unrate_vintages.csv"))
+s = BitemporalSeries.from_csv(REPO_ROOT / "data" / "unrate_vintages.csv")
 
 vintages = [("2018-02-02", "2018-01-01", "2018 vintage",  "#aaaaaa", 1.2, "--"),
             ("2020-05-08", "2020-04-01", "2020 vintage",  "#555555", 1.6, "-"),
@@ -43,4 +43,4 @@ ax.legend(frameon=False, fontsize=9)
 
 fig.tight_layout()
 fig.savefig(OUT, dpi=130)
-print("wrote", os.path.relpath(OUT))
+print("wrote", OUT.relative_to(REPO_ROOT))

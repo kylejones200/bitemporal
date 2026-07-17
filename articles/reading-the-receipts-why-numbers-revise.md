@@ -31,7 +31,7 @@ The three types share a diagnostic signature: **how old was the period when the 
 The `classify_revision` function compares two snapshots and tags each revision with its heuristic type:
 
 ```python
-from revision_taxonomy import classify_revision, revision_signature
+from bitemporal.revision_taxonomy import classify_revision, revision_signature
 from bitemporal import BitemporalSeries
 
 s = BitemporalSeries.from_csv("data/unrate_vintages.csv")

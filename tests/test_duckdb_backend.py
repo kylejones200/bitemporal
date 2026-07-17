@@ -1,35 +1,27 @@
-"""
-test_bitemporal_duckdb.py -- run with:  python3 -m pytest tests/ -q
-                              or simply: python3 tests/test_bitemporal_duckdb.py
+"""Tests for the DuckDB backend.
+
+Run with: ``python3 -m pytest tests/test_duckdb_backend.py -q``.
 """
 
 from __future__ import annotations
 
-import os
-import sys
-
 import duckdb
 import pandas as pd
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from bitemporal_duckdb import (
+from bitemporal.duckdb_backend import (
     asof_query,
     create_bitemporal_table,
     generate_well_production,
 )
 
-
 def _small() -> pd.DataFrame:
     return generate_well_production(n_wells=5, n_months=6, n_vintages=2)
-
 
 def test_generate_shape():
     df = _small()
     assert len(df) == 5 * 6 * 2
     assert set(df.columns) == {"api", "period", "vintage_date", "production_boe"}
     assert (df["production_boe"] >= 0).all()
-
 
 def test_asof_returns_empty_before_any_vintage():
     df = _small()
@@ -39,7 +31,6 @@ def test_asof_returns_empty_before_any_vintage():
     assert len(result) == 0
     conn.close()
 
-
 def test_asof_returns_all_rows_after_first_vintage():
     df = _small()
     conn = duckdb.connect()
@@ -48,7 +39,6 @@ def test_asof_returns_all_rows_after_first_vintage():
     result = asof_query(conn, "facts", "2021-06-01")
     assert len(result) == 5 * 6
     conn.close()
-
 
 def test_asof_returns_latest_available_vintage():
     df = pd.DataFrame(
@@ -74,7 +64,6 @@ def test_asof_returns_latest_available_vintage():
     assert result2.iloc[0]["production_boe"] == 1020.0
     conn.close()
 
-
 def test_asof_excludes_future_vintages():
     df = pd.DataFrame(
         {
@@ -92,7 +81,6 @@ def test_asof_excludes_future_vintages():
     assert result.iloc[0]["production_boe"] == 500.0
     conn.close()
 
-
 def test_create_table_idempotent():
     df = _small()
     conn = duckdb.connect()
@@ -102,14 +90,12 @@ def test_create_table_idempotent():
     assert len(result) == 5 * 6
     conn.close()
 
-
 def _run_all() -> None:
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:
         fn()
         print(f"  PASS  {fn.__name__}")
     print(f"\n{len(fns)} tests passed.")
-
 
 if __name__ == "__main__":
     _run_all()

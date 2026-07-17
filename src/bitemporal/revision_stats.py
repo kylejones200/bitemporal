@@ -21,18 +21,15 @@ across a continuous range and power genuine distributional tests.
 
 from __future__ import annotations
 
-import os
 from typing import Optional
 
 import numpy as np
 import pandas as pd
 import scipy.stats as stats
 
-from bitemporal import BitemporalSeries
-from revision_taxonomy import revision_signature
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import DATA_DIR, FIGURES_DIR
+from bitemporal.revision_taxonomy import revision_signature
+from bitemporal.series import BitemporalSeries
 
 
 def revision_distribution(series: BitemporalSeries) -> dict:
@@ -169,7 +166,7 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    csv_path = os.path.join(HERE, "data", "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     s = BitemporalSeries.from_csv(csv_path)
 
     dist = revision_distribution(s)
@@ -235,6 +232,6 @@ if __name__ == "__main__":
     )
     ax.legend(frameon=False, fontsize=9)
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig8_revision_distribution.png")
+    out = FIGURES_DIR / "fig8_revision_distribution.png"
     fig.savefig(out, dpi=130)
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

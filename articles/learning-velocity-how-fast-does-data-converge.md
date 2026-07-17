@@ -16,7 +16,7 @@ For a single period, the convergence curve tracks what fraction of the total rev
 
 ```python
 from bitemporal import BitemporalSeries
-from learning_velocity import convergence_curve
+from bitemporal.learning_velocity import convergence_curve
 
 s = BitemporalSeries.from_csv("data/unrate_vintages.csv")
 curve = convergence_curve(s, "2017-09-01")
@@ -49,7 +49,7 @@ The half-life summarizes the convergence curve in a single number: how many mont
 For step-function convergence curves — which are the norm for sparse vintage panels — the half-life is an upper bound. We know the 50% threshold was crossed somewhere between the previous vintage and the current one, but we don't have the intermediate data to pinpoint exactly when.
 
 ```python
-from learning_velocity import half_life
+from bitemporal.learning_velocity import half_life
 
 # Shell YE2002: 50% arrived within 7 months (first restatement was at 87%)
 hl_shell = half_life(shell_ye2002, "2002-12-31")
@@ -131,8 +131,8 @@ The contrast is the story. One domain resolves quickly because the revision is d
 
 ```python
 from bitemporal import BitemporalSeries
-from reserves import load_shell_reserves
-from learning_velocity import estate_velocity, compare_domains
+from bitemporal.reserves import load_shell_reserves
+from bitemporal.learning_velocity import estate_velocity, compare_domains
 
 unrate = BitemporalSeries.from_csv("data/unrate_vintages.csv")
 shell  = load_shell_reserves()
@@ -144,4 +144,4 @@ result = compare_domains(unrate, shell, labels=["UNRATE", "Shell Reserves"])
 print(result)
 ```
 
-Source: [`learning_velocity.py`](../learning_velocity.py) | [`tests/test_learning_velocity.py`](../tests/test_learning_velocity.py)
+Source: [`learning_velocity.py`](../src/bitemporal/learning_velocity.py) | [`tests/test_learning_velocity.py`](../tests/test_learning_velocity.py)

@@ -27,16 +27,13 @@ panel with 5 vintages gives us an upper bound of 62–89 months.
 
 from __future__ import annotations
 
-import os
 from typing import Optional
 
 import numpy as np
 import pandas as pd
 
-from bitemporal import BitemporalSeries
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIGURES = os.path.join(HERE, "figures")
+from bitemporal._paths import DATA_DIR, FIGURES_DIR
+from bitemporal.series import BitemporalSeries
 
 
 def convergence_curve(series: BitemporalSeries, period: str) -> pd.Series:
@@ -159,9 +156,9 @@ if __name__ == "__main__":
     mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                          "axes.spines.top": False, "axes.spines.right": False})
 
-    from reserves import load_shell_reserves
+    from bitemporal.reserves import load_shell_reserves
 
-    csv_path = os.path.join(HERE, "data", "unrate_vintages.csv")
+    csv_path = DATA_DIR / "unrate_vintages.csv"
     unrate = BitemporalSeries.from_csv(csv_path)
     shell  = load_shell_reserves()
 
@@ -231,6 +228,6 @@ if __name__ == "__main__":
         fontsize=11, fontweight="normal", y=1.02,
     )
     fig.tight_layout()
-    out = os.path.join(FIGURES, "fig10_learning_velocity.png")
+    out = FIGURES_DIR / "fig10_learning_velocity.png"
     fig.savefig(out, dpi=130, bbox_inches="tight")
-    print(f"\nwrote {os.path.relpath(out)}")
+    print(f"\nwrote {out.relative_to(FIGURES_DIR.parent)}")

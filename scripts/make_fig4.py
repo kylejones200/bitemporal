@@ -1,17 +1,17 @@
 """make_fig4.py -- Shell proved-reserves restatement trajectory (real data)."""
-import os
+from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import pandas as pd
 
-from reserves import load_shell_reserves
+from bitemporal.reserves import load_shell_reserves
 
 mpl.rcParams.update({"font.family": "serif", "axes.grid": False,
                      "axes.spines.top": False, "axes.spines.right": False})
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT  = os.path.join(HERE, "figures", "fig4_shell_restatement.png")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OUT  = REPO_ROOT / "figures" / "fig4_shell_restatement.png"
 
 s = load_shell_reserves()
 f = s.frame.sort_values("vintage_date")
@@ -51,4 +51,4 @@ ax.legend(frameon=False, fontsize=9)
 fig.autofmt_xdate()
 fig.tight_layout()
 fig.savefig(OUT, dpi=130)
-print("wrote", os.path.relpath(OUT))
+print("wrote", OUT.relative_to(REPO_ROOT))

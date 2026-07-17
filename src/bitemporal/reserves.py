@@ -44,20 +44,20 @@ Form 20-F filing; every restatement date is the actual public announcement date.
 
 from __future__ import annotations
 
-import os
+from pathlib import Path
 
 import pandas as pd
 
-from bitemporal import BitemporalSeries
+from bitemporal._paths import DATA_DIR
+from bitemporal.series import BitemporalSeries
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SHELL_CSV = os.path.join(HERE, "data", "shell_reserves_vintages.csv")
+SHELL_CSV = DATA_DIR / "shell_reserves_vintages.csv"
 
 
 # --------------------------------------------------------------------- #
 # 1. Real Shell reserves, loaded into the generic bitemporal engine
 # --------------------------------------------------------------------- #
-def load_shell_reserves(path: str = SHELL_CSV) -> BitemporalSeries:
+def load_shell_reserves(path: str | Path = SHELL_CSV) -> BitemporalSeries:
     """Royal Dutch/Shell proved reserves as a bitemporal series.
 
     Same engine as unemployment. period = the year-end the reserves describe;

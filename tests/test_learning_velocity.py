@@ -1,15 +1,13 @@
-"""Tests for learning_velocity.py."""
+"""Tests for bitemporal.learning_velocity."""
 import os
-import sys
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bitemporal import BitemporalSeries
-from reserves import load_shell_reserves
-from learning_velocity import (
+from bitemporal.reserves import load_shell_reserves
+from bitemporal.learning_velocity import (
     convergence_curve,
     half_life,
     estate_velocity,

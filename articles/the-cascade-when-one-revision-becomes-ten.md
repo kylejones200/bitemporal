@@ -29,7 +29,7 @@ A correctly modelled bitemporal cascade would not have prevented the restatement
 The fix is to model the computation chain explicitly and make every node in it queryable at a specific knowledge date. A `SourceNode` is backed by a `BitemporalSeries` — so it returns the value as known on the requested date. A `DerivedNode` is a function of its parent — so it recomputes automatically when the parent revises. The graph as a whole is point-in-time correct: every node reflects what was knowable at the queried moment.
 
 ```python
-from revision_cascade import DependencyGraph, SourceNode, DerivedNode, shell_cascade
+from bitemporal.revision_cascade import DependencyGraph, SourceNode, DerivedNode, shell_cascade
 
 g = shell_cascade()
 ```

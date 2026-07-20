@@ -1,0 +1,45 @@
+[package]
+name = "bitemporal-audit"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust engine for the bitemporal leak auditor (As-Known Certified attestations)."
+license = "MIT"
+repository = "https://github.com/"
+default-run = "bitemporal"
+
+[[bin]]
+name = "bitemporal"
+path = "src/main.rs"
+
+[lib]
+name = "bitemporal_audit"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2"
+anyhow = "1"
+
+[dev-dependencies]
+tempfile = "3"
+approx = "0.5"
+proptest = "1"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[features]
+default = []
+parquet = []
+
+[[bench]]
+name = "audit_benchmark"
+harness = false
+
+[profile.release]
+lto = true
+codegen-units = 1

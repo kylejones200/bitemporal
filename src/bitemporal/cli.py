@@ -71,6 +71,41 @@ def _cmd_leak(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
+    # Production path: native Rust engine. Keep Python only as an explicit
+    # oracle fallback (BITEMPORAL_PYTHON_AUDIT=1) for parity harnesses.
+    import os
+
+    from bitemporal._rust_bin import run_rust_audit
+
+    if os.environ.get("BITEMPORAL_PYTHON_AUDIT") != "1":
+        # Rebuild argv for the Rust CLI (same flags as this parser).
+        rust_argv = ["audit", args.input]
+        if args.panel:
+            rust_argv.extend(["--panel", args.panel])
+        if args.demo:
+            rust_argv.append("--demo")
+        if args.threshold is not None:
+            rust_argv.extend(["--threshold", str(args.threshold)])
+        if args.lower_triggers:
+            rust_argv.append("--lower-triggers")
+        if args.attest:
+            rust_argv.extend(["--attest", args.attest])
+        if args.detail:
+            rust_argv.extend(["--detail", args.detail])
+        if args.strict:
+            rust_argv.append("--strict")
+        if args.json:
+            rust_argv.append("--json")
+        code = run_rust_audit(rust_argv)
+        if code is not None:
+            return int(code)
+        print(
+            "warning: Rust bitemporal binary not found; "
+            "build with `cargo build --release --manifest-path rust/Cargo.toml` "
+            "or set BITEMPORAL_BIN. Falling back to Python oracle.",
+            file=sys.stderr,
+        )
+
     from bitemporal.audit import (
         attestation_json,
         audit_features,
@@ -110,7 +145,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
             print(f"\nattestation written -> {args.attest}")
 
     if args.detail:
-        Path(args.detail).write_text(result.detail.to_csv(index=False))
+        result.detail.write_csv(args.detail)
         if not args.json:
             print(f"row-level detail written -> {args.detail}")
 

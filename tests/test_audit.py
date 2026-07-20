@@ -1,11 +1,14 @@
-"""Tests for the leak auditor and attestation."""
+"""Tests for the leak auditor and attestation (Polars oracle + Rust CLI)."""
 
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from bitemporal.audit import (
@@ -16,10 +19,10 @@ from bitemporal.audit import (
     load_audit_frame,
     normalize_audit_frame,
 )
-from bitemporal.cli import main
 from bitemporal.panel import load_unrate_panel
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample_backtest.csv"
+REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +35,7 @@ def test_example_csv_exists():
 
 
 def test_normalize_accepts_aliases():
-    raw = pd.DataFrame(
+    raw = pl.DataFrame(
         {
             "asof": ["2018-06-01"],
             "obs_date": ["2017-09-01"],
@@ -47,7 +50,7 @@ def test_normalize_accepts_aliases():
 
 def test_normalize_requires_core_columns():
     with pytest.raises(ValueError):
-        normalize_audit_frame(pd.DataFrame({"foo": [1], "bar": [2]}))
+        normalize_audit_frame(pl.DataFrame({"foo": [1], "bar": [2]}))
 
 
 def test_audit_flags_revised_and_impossible(series):
@@ -59,21 +62,17 @@ def test_audit_flags_revised_and_impossible(series):
     assert result.n_ok == 2
     assert not result.passed
     assert result.premature_triggers == 2
-    # every profitable trade accounting is consistent
     assert result.revised_dependent_trades <= result.profitable_trades
-    # leak stats are real numbers, not NaN (mean over the 13 rows with a
-    # known value: 11 revised at 0.1, 2 clean at 0.0)
     assert result.mean_abs_leak == pytest.approx(1.1 / 13, abs=1e-9)
     assert result.max_abs_leak == pytest.approx(0.1, abs=1e-9)
 
 
 def test_audit_clean_table_passes(series):
-    # Use as-known values so nothing leaks.
     rows = []
     for period, kd in [("2017-09-01", "2018-06-01"), ("2020-04-01", "2020-06-01")]:
         ak = series.as_of(period, kd)
         rows.append({"decision_date": kd, "period": period, "used_value": ak})
-    result = audit_features(series, normalize_audit_frame(pd.DataFrame(rows)))
+    result = audit_features(series, normalize_audit_frame(pl.DataFrame(rows)))
     assert result.n_impossible == 0
     assert result.n_revised == 0
     assert result.passed
@@ -90,7 +89,7 @@ def test_attestation_is_valid_json(series, tmp_path):
         panel_n_vintages=5,
     )
     text = attestation_json(att)
-    parsed = json.loads(text)  # must be strictly valid JSON (no NaN)
+    parsed = json.loads(text)
     assert parsed["as_known_certified"] is False
     assert parsed["verdict"] == "FAIL"
     assert parsed["input"]["sha256"]
@@ -106,26 +105,34 @@ def test_format_report_contains_verdict(series):
 
 
 def test_cli_audit_strict_exit(tmp_path):
+    """Default CLI routes to the Rust binary."""
     attest = tmp_path / "att.json"
-    code = main(
+    env = {**os.environ, "PYTHONPATH": str(REPO / "src")}
+    proc = subprocess.run(
         [
-            "audit",
-            str(EXAMPLE),
-            "--demo",
-            "--threshold",
-            "4.8",
-            "--attest",
-            str(attest),
-            "--strict",
-        ]
+            sys.executable, "-m", "bitemporal.cli", "audit",
+            str(EXAMPLE), "--demo", "--threshold", "4.8",
+            "--attest", str(attest), "--strict",
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
     )
-    assert code == 2  # FAIL -> non-zero for governance gates
+    assert proc.returncode == 2
     parsed = json.loads(attest.read_text())
     assert parsed["verdict"] == "FAIL"
 
 
-def test_cli_audit_json(capsys):
-    code = main(["audit", str(EXAMPLE), "--demo", "--json"])
-    assert code == 0
-    parsed = json.loads(capsys.readouterr().out)
+def test_cli_audit_json():
+    env = {**os.environ, "PYTHONPATH": str(REPO / "src")}
+    proc = subprocess.run(
+        [sys.executable, "-m", "bitemporal.cli", "audit", str(EXAMPLE), "--demo", "--json"],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+    parsed = json.loads(proc.stdout)
     assert parsed["tool"] == "bitemporal-audit"

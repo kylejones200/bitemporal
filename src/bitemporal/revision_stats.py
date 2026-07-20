@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import Optional
 
 import numpy as np
-import pandas as pd
+import polars as pl
 import scipy.stats as stats
 
 from bitemporal._paths import DATA_DIR, FIGURES_DIR
@@ -33,16 +33,11 @@ from bitemporal.series import BitemporalSeries
 
 
 def revision_distribution(series: BitemporalSeries) -> dict:
-    """Descriptive statistics and Gaussian fit for all signed revision deltas.
-
-    Returns a dict with keys: n, mean, std, skew, kurtosis,
-    norm_fit_mu, norm_fit_sigma, normality_stat, normality_p, deltas (array).
-    normality_stat / normality_p are NaN when n < 8 (insufficient for the test).
-    """
+    """Descriptive statistics and Gaussian fit for all signed revision deltas."""
     sig = revision_signature(series)
-    if sig.empty:
+    if sig.height == 0:
         return {}
-    deltas = sig["delta"].dropna().values
+    deltas = np.array(sig["delta"].drop_nulls().to_list(), dtype=float)
     n = len(deltas)
     mu, sigma = stats.norm.fit(deltas)
     if n >= 8:
@@ -64,16 +59,11 @@ def revision_distribution(series: BitemporalSeries) -> dict:
 
 
 def directional_bias(series: BitemporalSeries) -> dict:
-    """Two-sided binomial test: are revisions more likely to be positive or negative?
-
-    Zeros (unchanged values) are excluded from the test because only non-zero
-    revisions carry directional information. Returns n_positive, n_negative,
-    fraction_positive, p_value, and bias_direction.
-    """
+    """Two-sided binomial test: are revisions more likely to be positive or negative?"""
     sig = revision_signature(series)
-    if sig.empty:
+    if sig.height == 0:
         return {}
-    deltas = sig["delta"].dropna()
+    deltas = sig["delta"].drop_nulls()
     n_pos = int((deltas > 0).sum())
     n_neg = int((deltas < 0).sum())
     n_zero = int((deltas == 0).sum())
@@ -101,59 +91,44 @@ def directional_bias(series: BitemporalSeries) -> dict:
 def revision_autocorrelation(
     series: BitemporalSeries,
     max_lag: int = 5,
-) -> pd.DataFrame:
-    """Ljung-Box test for autocorrelation in the period-ordered revision sequence.
-
-    Returns a DataFrame indexed by lag with columns lb_stat and lb_pvalue.
-    An empty DataFrame is returned if there are too few observations.
-    max_lag is capped at n//4 to keep degrees of freedom sensible.
-    """
+) -> pl.DataFrame:
+    """Ljung-Box test for autocorrelation in the period-ordered revision sequence."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
 
     sig = revision_signature(series)
-    if sig.empty:
-        return pd.DataFrame()
-    deltas = sig.sort_values("period")["delta"].values
+    if sig.height == 0:
+        return pl.DataFrame()
+    deltas = np.array(sig.sort("period")["delta"].to_list(), dtype=float)
     n = len(deltas)
     effective_max = min(max_lag, max(1, n // 4))
     if n < effective_max + 2:
-        return pd.DataFrame()
+        return pl.DataFrame()
     lags = list(range(1, effective_max + 1))
-    return acorr_ljungbox(deltas, lags=lags, return_df=True)
+    lb = acorr_ljungbox(deltas, lags=lags, return_df=True)
+    return pl.from_pandas(lb.reset_index()).rename({"index": "lag"})
 
 
 def confidence_band(
     series: BitemporalSeries,
     knowledge_date: str,
     level: float = 0.95,
-) -> pd.DataFrame:
-    """Empirical CI around every value in the current snapshot.
-
-    The interval is derived from the empirical quantiles of the full revision
-    distribution: if a preliminary value v₀ eventually becomes v_final, and
-    the historical distribution of (v_final - v₀) has q_low at the α/2 quantile
-    and q_high at the (1-α/2) quantile, then [v₀ + q_low, v₀ + q_high] is the
-    empirical confidence interval.
-
-    Returns: period, point_estimate, lower, upper, q_low, q_high, level.
-    """
+) -> pl.DataFrame:
+    """Empirical CI around every value in the current snapshot."""
     dist = revision_distribution(series)
     if not dist:
-        return pd.DataFrame()
+        return pl.DataFrame()
     deltas = dist["deltas"]
     alpha = 1 - level
     q_low = float(np.quantile(deltas, alpha / 2))
     q_high = float(np.quantile(deltas, 1 - alpha / 2))
     snap = series.snapshot(knowledge_date)
-    return pd.DataFrame({
-        "period":         snap.index,
-        "point_estimate": snap.values,
-        "lower":          snap.values + q_low,
-        "upper":          snap.values + q_high,
-        "q_low":          q_low,
-        "q_high":         q_high,
-        "level":          level,
-    })
+    return snap.rename({"value": "point_estimate"}).with_columns(
+        (pl.col("point_estimate") + q_low).alias("lower"),
+        (pl.col("point_estimate") + q_high).alias("upper"),
+        pl.lit(q_low).alias("q_low"),
+        pl.lit(q_high).alias("q_high"),
+        pl.lit(level).alias("level"),
+    )
 
 
 # ------------------------------------------------------------------ #

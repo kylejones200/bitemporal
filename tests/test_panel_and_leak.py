@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 import pytest
 
 from bitemporal.asof_backtest import leak_score
@@ -22,7 +22,7 @@ def test_load_demo_panel():
 
 
 def test_series_from_frame_accepts_value_column():
-    df = pd.DataFrame(
+    df = pl.DataFrame(
         {
             "period": ["2020-04-01", "2020-04-01"],
             "vintage_date": ["2020-05-08", "2025-07-03"],

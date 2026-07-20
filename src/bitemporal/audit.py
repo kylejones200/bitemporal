@@ -3,6 +3,10 @@ audit.py
 ========
 The leak auditor: knowledge-time assurance for backtests and feature tables.
 
+**Production runtime is the native Rust engine** (``bitemporal audit``). This
+module is the Python **behavioral oracle** used by parity tests. It uses
+**Polars** (not pandas).
+
 Point it at a predictions/features table and a bitemporal panel. It
 reconstructs what was knowable on each historical ``decision_date`` and reports:
 
@@ -29,12 +33,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-import pandas as pd
+import polars as pl
 
 from bitemporal.series import BitemporalSeries
 
@@ -55,13 +60,23 @@ def _pick(cols: dict, aliases: tuple[str, ...]) -> Optional[str]:
     return None
 
 
-def load_audit_frame(path: Path | str) -> pd.DataFrame:
+def _isna(x) -> bool:
+    if x is None:
+        return True
+    try:
+        return math.isnan(float(x))
+    except (TypeError, ValueError):
+        return False
+
+
+def load_audit_frame(path: Path | str) -> pl.DataFrame:
     """Read and normalize an audit CSV into canonical columns."""
-    raw = pd.read_csv(path)
+    raw = pl.read_csv(path, try_parse_dates=False, infer_schema_length=0)
+    # All columns as Utf8 so numeric coercion matches pandas errors="coerce".
     return normalize_audit_frame(raw)
 
 
-def normalize_audit_frame(raw: pd.DataFrame) -> pd.DataFrame:
+def normalize_audit_frame(raw: pl.DataFrame) -> pl.DataFrame:
     cols = {c.lower().strip(): c for c in raw.columns}
     decision = _pick(cols, _DECISION_ALIASES)
     period = _pick(cols, _PERIOD_ALIASES)
@@ -71,28 +86,39 @@ def normalize_audit_frame(raw: pd.DataFrame) -> pd.DataFrame:
             "audit table needs decision_date, period, and used_value columns "
             f"(got {list(raw.columns)})"
         )
-    out = pd.DataFrame(
+
+    def _dates(col: str) -> pl.Series:
+        # Match pandas to_datetime(errors="raise"): bad dates abort.
+        try:
+            return raw[col].cast(pl.Utf8).str.to_date(strict=True)
+        except Exception as e:
+            raise ValueError(f"could not parse date in column {col!r}") from e
+
+    def _nums(col: str) -> pl.Series:
+        return raw[col].cast(pl.Utf8).cast(pl.Float64, strict=False)
+
+    out = pl.DataFrame(
         {
-            "decision_date": pd.to_datetime(raw[decision]),
-            "period": pd.to_datetime(raw[period]),
-            "used_value": pd.to_numeric(raw[value], errors="coerce"),
+            "decision_date": _dates(decision),
+            "period": _dates(period),
+            "used_value": _nums(value),
         }
     )
     outcome = _pick(cols, _OUTCOME_ALIASES)
     if outcome is not None:
-        out["outcome"] = pd.to_numeric(raw[outcome], errors="coerce")
+        out = out.with_columns(_nums(outcome).alias("outcome"))
     pred = _pick(cols, _PRED_ALIASES)
     if pred is not None:
-        out["prediction"] = pd.to_numeric(raw[pred], errors="coerce")
+        out = out.with_columns(_nums(pred).alias("prediction"))
     return out
 
 
-def _auc(scores: list[float], labels: list[float]) -> Optional[float]:
+def _auc(scores: list, labels: list) -> Optional[float]:
     """Dependency-free ROC AUC via the Mann-Whitney U statistic (ties averaged)."""
     pairs = [
         (float(s), float(l))
         for s, l in zip(scores, labels)
-        if s is not None and not pd.isna(s) and not pd.isna(l)
+        if s is not None and not _isna(s) and not _isna(l)
     ]
     pos = [s for s, l in pairs if l == 1]
     neg = [s for s, l in pairs if l == 0]
@@ -100,7 +126,6 @@ def _auc(scores: list[float], labels: list[float]) -> Optional[float]:
     if n_pos == 0 or n_neg == 0:
         return None
     ordered = sorted((s for s, _ in pairs))
-    # average ranks (1-indexed) for tie handling
     ranks: dict[float, float] = {}
     i = 0
     while i < len(ordered):
@@ -133,7 +158,7 @@ class AuditResult:
     premature_triggers: Optional[int] = None
     profitable_trades: Optional[int] = None
     revised_dependent_trades: Optional[int] = None
-    detail: pd.DataFrame = field(default_factory=pd.DataFrame, repr=False)
+    detail: pl.DataFrame = field(default_factory=pl.DataFrame, repr=False)
 
     @property
     def passed(self) -> bool:
@@ -148,129 +173,111 @@ class AuditResult:
 
 def audit_features(
     series: BitemporalSeries,
-    df: pd.DataFrame,
+    df: pl.DataFrame,
     *,
     threshold: Optional[float] = None,
     higher_triggers: bool = True,
     tol: float = 1e-9,
 ) -> AuditResult:
-    """Reconstruct as-known values and score the leak.
-
-    Parameters
-    ----------
-    series:
-        The bitemporal panel to reconstruct knowledge-time truth from.
-    df:
-        Normalized audit frame (see ``normalize_audit_frame``).
-    threshold:
-        If given, turns ``used_value``/as-known value into a binary trigger
-        (``value >= threshold`` when ``higher_triggers`` else ``<=``) so the
-        auditor can report premature triggers and decision accuracy.
-    """
-    df = df.copy()
+    """Reconstruct as-known values and score the leak."""
     as_known: list[Optional[float]] = []
-    for _, row in df.iterrows():
+    for row in df.iter_rows(named=True):
         as_known.append(series.as_of(row["period"], row["decision_date"]))
-    df["as_known_value"] = as_known
 
-    def _status(row) -> str:
-        ak = row["as_known_value"]
-        if ak is None or pd.isna(ak):
-            return "impossible"
-        if abs(float(row["used_value"]) - float(ak)) > tol:
-            return "revised"
-        return "ok"
+    used = df["used_value"].to_list()
+    statuses: list[str] = []
+    leaks: list[Optional[float]] = []
+    for uv, ak in zip(used, as_known):
+        if ak is None or _isna(ak):
+            statuses.append("impossible")
+            leaks.append(None)
+            continue
+        # Match pandas: abs(NaN - ak) > tol is False → clean.
+        if _isna(uv) or not (abs(float(uv) - float(ak)) > tol):
+            statuses.append("ok")
+            leaks.append(None if _isna(uv) else round(float(uv) - float(ak), 6))
+        else:
+            statuses.append("revised")
+            leaks.append(round(float(uv) - float(ak), 6))
 
-    df["status"] = df.apply(_status, axis=1)
-    df["leak"] = [
-        None
-        if ak is None or pd.isna(ak)
-        else round(float(uv) - float(ak), 6)
-        for uv, ak in zip(df["used_value"], df["as_known_value"])
-    ]
+    detail = df.with_columns(
+        pl.Series("as_known_value", as_known, dtype=pl.Float64),
+        pl.Series("status", statuses),
+        pl.Series("leak", leaks, dtype=pl.Float64),
+    )
 
-    abs_leaks = [abs(float(x)) for x in df["leak"] if x is not None and pd.notna(x)]
-    n_impossible = int((df["status"] == "impossible").sum())
-    n_revised = int((df["status"] == "revised").sum())
-    n_ok = int((df["status"] == "ok").sum())
+    abs_leaks = [abs(float(x)) for x in leaks if x is not None and not _isna(x)]
+    n_impossible = sum(1 for s in statuses if s == "impossible")
+    n_revised = sum(1 for s in statuses if s == "revised")
+    n_ok = sum(1 for s in statuses if s == "ok")
 
     result = AuditResult(
-        n_rows=int(len(df)),
+        n_rows=int(df.height),
         n_impossible=n_impossible,
         n_revised=n_revised,
         n_ok=n_ok,
         mean_abs_leak=float(sum(abs_leaks) / len(abs_leaks)) if abs_leaks else 0.0,
         max_abs_leak=float(max(abs_leaks)) if abs_leaks else 0.0,
-        detail=df,
+        detail=detail,
     )
 
-    # --- metric delta -------------------------------------------------- #
     if "outcome" in df.columns:
-        # Score = the model prediction if provided, else the feature value.
         if "prediction" in df.columns:
-            reported_scores = df["prediction"].tolist()
-            as_known_scores = df["prediction"].tolist()  # prediction is fixed
+            reported_scores = df["prediction"].to_list()
+            as_known_scores = df["prediction"].to_list()
         else:
-            reported_scores = df["used_value"].tolist()
+            reported_scores = used
             as_known_scores = [
-                None if (ak is None or pd.isna(ak)) else float(ak)
-                for ak in df["as_known_value"]
+                None if (ak is None or _isna(ak)) else float(ak) for ak in as_known
             ]
-        labels = df["outcome"].tolist()
+        labels = df["outcome"].to_list()
         result.reported_auc = _auc(reported_scores, labels)
         result.as_known_auc = _auc(as_known_scores, labels)
 
-    # --- trigger / decision analysis ----------------------------------- #
     if threshold is not None:
         def _fires(v) -> Optional[bool]:
-            if v is None or pd.isna(v):
+            if v is None or _isna(v):
                 return None
             return (float(v) >= threshold) if higher_triggers else (float(v) <= threshold)
 
-        reported_fire = [bool(_fires(v)) for v in df["used_value"]]
-        as_known_fire = [_fires(v) for v in df["as_known_value"]]
+        reported_fire = [bool(_fires(v)) for v in used]
+        as_known_fire = [_fires(v) for v in as_known]
 
         result.threshold = float(threshold)
         result.reported_triggers = int(sum(reported_fire))
-        result.as_known_triggers = int(
-            sum(1 for f in as_known_fire if f is True)
-        )
-        # Premature: reported rule fired, but the value was not yet published.
+        result.as_known_triggers = int(sum(1 for f in as_known_fire if f is True))
         result.premature_triggers = int(
             sum(
                 1
-                for rep, ak in zip(reported_fire, df["as_known_value"])
-                if rep and (ak is None or pd.isna(ak))
+                for rep, ak in zip(reported_fire, as_known)
+                if rep and (ak is None or _isna(ak))
             )
         )
 
         if "outcome" in df.columns:
-            labels = df["outcome"].tolist()
+            labels = df["outcome"].to_list()
             rep_correct = sum(
                 1 for f, y in zip(reported_fire, labels)
-                if not pd.isna(y) and int(f) == int(y)
+                if not _isna(y) and int(f) == int(y)
             )
-            n_lab = sum(1 for y in labels if not pd.isna(y))
+            n_lab = sum(1 for y in labels if not _isna(y))
             result.reported_accuracy = rep_correct / n_lab if n_lab else None
 
             ak_correct = 0
             ak_n = 0
             for f, y in zip(as_known_fire, labels):
-                if pd.isna(y):
+                if _isna(y):
                     continue
-                decision = bool(f) if f is not None else False  # can't act -> no trigger
+                decision = bool(f) if f is not None else False
                 ak_n += 1
                 if int(decision) == int(y):
                     ak_correct += 1
             result.as_known_accuracy = ak_correct / ak_n if ak_n else None
 
-            # Profitable trades = fired & outcome == 1; how many leaned on revisions?
             profitable = 0
             revised_dep = 0
-            for fired, status, y in zip(
-                reported_fire, df["status"], labels
-            ):
-                if fired and not pd.isna(y) and int(y) == 1:
+            for fired, status, y in zip(reported_fire, statuses, labels):
+                if fired and not _isna(y) and int(y) == 1:
                     profitable += 1
                     if status in ("revised", "impossible"):
                         revised_dep += 1

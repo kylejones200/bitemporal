@@ -1,0 +1,220 @@
+
+# Rust-First Repository Policy
+
+This repository is Rust-first.
+
+## Core rule
+
+Use Rust for all production logic, domain logic, data processing, algorithms, services, command-line tools, storage code, parsers, transformations, validation, simulation, optimization, analytics, and performance-sensitive work.
+
+Do not create or expand a Python implementation unless the user explicitly requests Python in the current task.
+
+Do not treat Python as the default fallback when Rust code is incomplete, difficult, unfamiliar, or slower to write.
+
+## Existing architecture
+
+Before writing code:
+
+1. Inspect `Cargo.toml`, workspace members, existing crates, modules, traits, error types, and tests.
+2. Extend the existing Rust architecture.
+3. Reuse existing crates and domain types.
+4. Preserve public Rust APIs unless the task requires a documented breaking change.
+5. Check for an existing Rust implementation before proposing a new component.
+
+Do not create a parallel Python implementation of logic that belongs in Rust.
+
+Do not replace a Rust component with Python.
+
+Do not add a Python sidecar, script, notebook, microservice, or subprocess to avoid implementing the feature in Rust.
+
+## Language boundaries
+
+Rust owns:
+
+- production backends and engines
+- data ingestion and transformation
+- CSV, JSON, Parquet, Arrow, database, and file processing
+- numerical and statistical algorithms
+- validation and data-quality rules
+- concurrency and parallel execution
+- command-line interfaces
+- APIs and service logic
+- model execution where a viable Rust path exists
+- benchmarks and performance tests
+
+TypeScript or JavaScript may own the React frontend.
+
+SQL may define queries and migrations.
+
+Shell may support build, CI, packaging, and deployment tasks.
+
+Python is allowed only when one of these conditions is true:
+
+- the user explicitly asks for Python
+- an external tool has no practical Rust interface
+- a temporary migration or one-time verification script is required
+- a notebook is required for exploratory research
+- an existing Python compatibility surface must remain during a staged migration
+
+When Python is allowed, keep it thin. Put production logic in Rust. Call the Rust binary, library, service, or extension from Python. Mark temporary Python code with a removal plan.
+
+## Approval gate for Python
+
+Before adding or modifying any `.py` file, state:
+
+`PYTHON EXCEPTION REQUIRED`
+
+Then explain:
+
+- why Rust cannot meet the requirement
+- why an existing Rust crate or FFI path cannot solve it
+- the exact Python files required
+- whether the code is temporary
+- how production logic remains in Rust
+
+Do not write the Python code until the user approves the exception.
+
+Existing Python files do not grant permission to add more Python.
+
+## Migration behavior
+
+When the repository contains both Python and Rust:
+
+- treat Rust as the target architecture
+- port touched production logic toward Rust
+- do not add new features to the Python implementation
+- do not maintain two independent sources of truth
+- keep compatibility wrappers thin
+- route new execution paths through Rust
+- preserve parity tests during migration
+- remove obsolete Python after parity and acceptance gates pass
+
+For each migrated component, identify:
+
+- the former Python entry point
+- the new Rust crate, module, binary, or service
+- the compatibility boundary
+- parity tests
+- performance and memory checks
+- the condition for Python removal
+
+## Rust implementation standards
+
+Use stable Rust unless the repository explicitly uses nightly.
+
+Prefer:
+
+- explicit domain types over loosely typed maps
+- enums over stringly typed state
+- traits at true abstraction boundaries
+- iterators when they improve clarity
+- ordinary `for` loops when they are clearer
+- slices and references over unnecessary clones
+- structured errors with `thiserror`
+- application error context with `anyhow` where appropriate
+- `serde` for serialization
+- `tracing` for diagnostics
+- bounded concurrency
+- streaming or chunked processing for large datasets
+- deterministic behavior and seeded randomness
+- small modules with clear ownership
+
+Do not contort code to avoid loops or conditionals. Write idiomatic, readable Rust.
+
+Avoid:
+
+- unnecessary `clone()`
+- unchecked `unwrap()` or `expect()` in production paths
+- broad `Box<dyn Error>` APIs when typed errors fit
+- hidden global mutable state
+- unbounded task creation
+- loading full datasets into memory when streaming works
+- premature async code
+- unsafe code without a documented need and safety invariant
+- new dependencies when the standard library or an existing dependency suffices
+
+## Performance and memory
+
+Do not claim that a port is complete because it compiles.
+
+For data-intensive paths:
+
+- preserve or improve result accuracy
+- avoid duplicate full-size buffers
+- stream, batch, or memory-map large inputs where suitable
+- use Arrow or Parquet-native paths where suitable
+- avoid row-by-row dynamic dispatch in hot loops
+- use Rayon only for CPU-bound parallel work with measured value
+- use async only for I/O concurrency
+- add a benchmark or representative timing check for hot paths
+- record peak-memory behavior when memory stability motivates the Rust port
+
+Correctness takes priority over speed. Measured performance takes priority over assumptions.
+
+## Dependency policy
+
+Before adding a crate:
+
+1. Check whether the workspace already provides the capability.
+2. Prefer maintained crates with stable APIs.
+3. Use minimal feature flags.
+4. Avoid overlapping crates for the same purpose.
+5. Explain any large, unsafe, native, or weakly maintained dependency.
+
+Do not add Python package dependencies as a substitute for a Rust crate.
+
+## Testing requirements
+
+Every production change must include Rust tests at the right level.
+
+Use:
+
+- unit tests for domain rules and edge cases
+- integration tests for crate or service boundaries
+- property tests for invariants where useful
+- golden or parity tests for migrated Python behavior
+- regression tests for fixed defects
+- benchmarks for hot paths
+
+Do not delete or weaken a test to make a change pass.
+
+Do not replace exact assertions with vague assertions unless the domain requires tolerance.
+
+## Completion gate
+
+Before declaring work complete, run the repository-equivalent commands for:
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --all-features
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
+Run relevant benchmarks, integration tests, frontend tests, and build commands when the change affects those areas.
+
+If a command cannot run, report the exact command, error, and unresolved risk.
+
+Do not say a change is complete when checks fail.
+
+Response behavior
+For each implementation task, state:
+
+the Rust crate or module that will own the change
+
+the public API or entry point
+
+the tests that prove correctness
+
+any compatibility impact
+
+any measured performance or memory result
+
+If a request appears to require Python, stop at the approval gate. Do not silently choose Python.
+
+Final directive
+Rust is the default implementation language for this repository.
+
+Difficulty, speed of prototyping, library familiarity, and existing Python examples do not override this rule.
+
+Only an explicit user instruction in the current task may authorize new Python code.

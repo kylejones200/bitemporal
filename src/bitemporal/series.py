@@ -17,22 +17,42 @@ keeps both clocks explicit and gives you point-in-time-correct reads:
     series.revision_history(period)        # how one observation changed
     series.to_scd2()                       # compact validity-interval table
 
-The engine is generic; the bundled data happens to be U.S. unemployment.
+Storage and computation use **Polars** (not pandas). The production audit path
+is the native Rust engine; this module remains the Python reference oracle.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from datetime import date, datetime
+from pathlib import Path
+from typing import Optional, Union
 
-import pandas as pd
+import polars as pl
+
+DateLike = Union[str, date, datetime]
+
+
+def _to_date(value: DateLike) -> date:
+    """Parse a date-like value to ``datetime.date`` (Polars Date)."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    s = str(value).strip()
+    # Accept ISO date or datetime; truncate time.
+    if "T" in s:
+        s = s.split("T", 1)[0]
+    if " " in s:
+        s = s.split(" ", 1)[0]
+    return date.fromisoformat(s)
 
 
 @dataclass
 class BitemporalSeries:
-    """A tidy long table of (period, vintage_date, value) facts."""
+    """A tidy long table of (period, vintage_date, value) facts (Polars)."""
 
-    frame: pd.DataFrame  # columns: period, vintage_date, value
+    frame: pl.DataFrame  # columns: period (Date), vintage_date (Date), value (Float64)
 
     # ------------------------------------------------------------------ #
     # construction
@@ -40,128 +60,154 @@ class BitemporalSeries:
     @classmethod
     def from_csv(
         cls,
-        path: str,
+        path: str | Path,
         period_col: str = "period",
         vintage_col: str = "vintage_date",
         value_col: str = "unrate",
     ) -> "BitemporalSeries":
-        df = pd.read_csv(path)
-        out = pd.DataFrame(
-            {
-                "period": pd.to_datetime(df[period_col]),
-                "vintage_date": pd.to_datetime(df[vintage_col]),
-                "value": pd.to_numeric(df[value_col], errors="coerce"),
-            }
-        ).dropna(subset=["value"])
-        # If a (period, vintage_date) pair repeats, keep the last one.
+        raw = pl.read_csv(path, try_parse_dates=False)
+        return cls.from_frame(raw, period_col=period_col, vintage_col=vintage_col, value_col=value_col)
+
+    @classmethod
+    def from_frame(
+        cls,
+        df: pl.DataFrame,
+        period_col: str = "period",
+        vintage_col: str = "vintage_date",
+        value_col: str = "unrate",
+    ) -> "BitemporalSeries":
+        out = df.select(
+            pl.col(period_col).cast(pl.Utf8).str.to_date(strict=False).alias("period"),
+            pl.col(vintage_col).cast(pl.Utf8).str.to_date(strict=False).alias("vintage_date"),
+            pl.col(value_col).cast(pl.Float64, strict=False).alias("value"),
+        ).drop_nulls(subset=["value", "period", "vintage_date"])
+        # If a (period, vintage_date) pair repeats, keep the last one
+        # (file/row order: reverse, unique keep first, reverse back).
         out = (
-            out.sort_values(["period", "vintage_date"])
-            .drop_duplicates(["period", "vintage_date"], keep="last")
-            .reset_index(drop=True)
+            out.with_row_index("_i")
+            .sort(["period", "vintage_date", "_i"])
+            .unique(subset=["period", "vintage_date"], keep="last")
+            .drop("_i")
+            .sort(["period", "vintage_date"])
         )
         return cls(out)
 
     # ------------------------------------------------------------------ #
     # transaction-time reads (the whole point)
     # ------------------------------------------------------------------ #
-    def as_of(self, period, knowledge_date) -> Optional[float]:
+    def as_of(self, period: DateLike, knowledge_date: DateLike) -> Optional[float]:
         """Value for `period` as it was known on `knowledge_date`.
 
         Returns None if, on that date, the value had not been published yet --
         which is itself the correct, honest answer.
         """
-        period = pd.to_datetime(period)
-        knowledge_date = pd.to_datetime(knowledge_date)
-        rows = self.frame[
-            (self.frame["period"] == period)
-            & (self.frame["vintage_date"] <= knowledge_date)
-        ]
-        if rows.empty:
+        p = _to_date(period)
+        kd = _to_date(knowledge_date)
+        rows = self.frame.filter(
+            (pl.col("period") == p) & (pl.col("vintage_date") <= kd)
+        )
+        if rows.height == 0:
             return None
-        return float(rows.loc[rows["vintage_date"].idxmax(), "value"])
+        # Latest eligible vintage (max vintage_date).
+        return float(rows.sort("vintage_date")["value"][-1])
 
-    def snapshot(self, knowledge_date) -> pd.Series:
+    def snapshot(self, knowledge_date: DateLike) -> pl.DataFrame:
         """The entire series exactly as it stood on `knowledge_date`.
 
-        For every period, take the value carried by the latest vintage that was
-        published on or before the knowledge date. Periods not yet observed on
-        that date are absent -- you cannot know what you have not measured.
+        Returns a DataFrame with columns ``period``, ``value``, sorted by
+        period. Periods not yet observed on that date are absent.
         """
-        knowledge_date = pd.to_datetime(knowledge_date)
-        visible = self.frame[self.frame["vintage_date"] <= knowledge_date]
-        if visible.empty:
-            return pd.Series(dtype="float64", name=str(knowledge_date.date()))
-        idx = visible.groupby("period")["vintage_date"].idxmax()
-        snap = (
-            visible.loc[idx]
-            .set_index("period")["value"]
-            .sort_index()
+        kd = _to_date(knowledge_date)
+        visible = self.frame.filter(pl.col("vintage_date") <= kd)
+        if visible.height == 0:
+            return pl.DataFrame(
+                schema={"period": pl.Date, "value": pl.Float64}
+            )
+        return (
+            visible.sort(["period", "vintage_date"])
+            .group_by("period", maintain_order=True)
+            .agg(pl.col("value").last())
+            .sort("period")
         )
-        snap.name = str(knowledge_date.date())
-        return snap
+
+    def snapshot_series(self, knowledge_date: DateLike) -> dict[date, float]:
+        """Snapshot as a period→value mapping (handy for overlap math)."""
+        snap = self.snapshot(knowledge_date)
+        return dict(zip(snap["period"].to_list(), snap["value"].to_list()))
 
     # ------------------------------------------------------------------ #
     # valid-time / revision analytics
     # ------------------------------------------------------------------ #
-    def revision_history(self, period) -> pd.DataFrame:
+    def revision_history(self, period: DateLike) -> pl.DataFrame:
         """Every distinct value ever carried for `period`, in knowledge order.
 
-        Consecutive vintages that report the same number are collapsed: we only
-        emit a row when the published value actually changed.
+        Consecutive vintages that report the same number are collapsed.
         """
-        period = pd.to_datetime(period)
+        p = _to_date(period)
         rows = (
-            self.frame[self.frame["period"] == period]
-            .sort_values("vintage_date")
-            .reset_index(drop=True)
+            self.frame.filter(pl.col("period") == p)
+            .sort("vintage_date")
         )
-        changed = rows[rows["value"].ne(rows["value"].shift())]
-        return changed[["vintage_date", "value"]].reset_index(drop=True)
+        if rows.height == 0:
+            return pl.DataFrame(schema={"vintage_date": pl.Date, "value": pl.Float64})
+        return (
+            rows.with_columns(pl.col("value").shift(1).alias("_prev"))
+            .filter(pl.col("_prev").is_null() | (pl.col("value") != pl.col("_prev")))
+            .select(["vintage_date", "value"])
+        )
 
-    def first_release(self, period) -> Optional[float]:
+    def first_release(self, period: DateLike) -> Optional[float]:
         hist = self.revision_history(period)
-        return None if hist.empty else float(hist.iloc[0]["value"])
+        return None if hist.height == 0 else float(hist["value"][0])
 
-    def latest(self, period) -> Optional[float]:
+    def latest(self, period: DateLike) -> Optional[float]:
         hist = self.revision_history(period)
-        return None if hist.empty else float(hist.iloc[-1]["value"])
+        return None if hist.height == 0 else float(hist["value"][-1])
 
-    def total_revision(self, period) -> Optional[float]:
+    def total_revision(self, period: DateLike) -> Optional[float]:
         """latest - first_release: how much the world's 'final' answer moved."""
         first, last = self.first_release(period), self.latest(period)
         if first is None or last is None:
             return None
         return round(last - first, 4)
 
-    def revised_periods(self) -> pd.DataFrame:
+    def revised_periods(self) -> pl.DataFrame:
         """All periods whose published value ever changed, with the delta."""
         recs = []
-        for period, grp in self.frame.groupby("period"):
-            vals = grp.sort_values("vintage_date")["value"]
-            if vals.nunique() > 1:
+        for period in self.frame["period"].unique().sort().to_list():
+            vals = (
+                self.frame.filter(pl.col("period") == period)
+                .sort("vintage_date")["value"]
+            )
+            uniq = vals.n_unique()
+            if uniq > 1:
+                first = float(vals[0])
+                last = float(vals[-1])
                 recs.append(
                     {
                         "period": period,
-                        "first_release": float(vals.iloc[0]),
-                        "latest": float(vals.iloc[-1]),
-                        "n_revisions": int(vals.nunique() - 1),
-                        "total_revision": round(
-                            float(vals.iloc[-1] - vals.iloc[0]), 4
-                        ),
+                        "first_release": first,
+                        "latest": last,
+                        "n_revisions": int(uniq - 1),
+                        "total_revision": round(last - first, 4),
                     }
                 )
-        return (
-            pd.DataFrame(recs)
-            .sort_values("period")
-            .reset_index(drop=True)
-        ) if recs else pd.DataFrame(
-            columns=["period", "first_release", "latest", "n_revisions", "total_revision"]
-        )
+        if not recs:
+            return pl.DataFrame(
+                schema={
+                    "period": pl.Date,
+                    "first_release": pl.Float64,
+                    "latest": pl.Float64,
+                    "n_revisions": pl.Int64,
+                    "total_revision": pl.Float64,
+                }
+            )
+        return pl.DataFrame(recs).sort("period")
 
     # ------------------------------------------------------------------ #
     # compact bitemporal representation (SCD Type 2 in transaction time)
     # ------------------------------------------------------------------ #
-    def to_scd2(self) -> pd.DataFrame:
+    def to_scd2(self) -> pl.DataFrame:
         """Collapse the panel into validity intervals in transaction time.
 
         For each period we emit one row per *stable value*, stamped with the
@@ -169,44 +215,61 @@ class BitemporalSeries:
 
             period, value, know_from, know_to, is_current
 
-        `know_to` is NaT for the value that is still current. This is the
-        storage pattern a temporal table or a Type-2 dimension uses: write once
-        per revision, never overwrite, and every past belief stays queryable.
+        `know_to` is null for the value that is still current.
         """
         out = []
-        for period, grp in self.frame.groupby("period"):
-            grp = grp.sort_values("vintage_date").reset_index(drop=True)
-            changed = grp[grp["value"].ne(grp["value"].shift())].reset_index(
-                drop=True
+        for period in self.frame["period"].unique().sort().to_list():
+            grp = (
+                self.frame.filter(pl.col("period") == period)
+                .sort("vintage_date")
             )
-            know_from = changed["vintage_date"].tolist()
-            values = changed["value"].tolist()
+            changed = (
+                grp.with_columns(pl.col("value").shift(1).alias("_prev"))
+                .filter(pl.col("_prev").is_null() | (pl.col("value") != pl.col("_prev")))
+            )
+            know_from = changed["vintage_date"].to_list()
+            values = changed["value"].to_list()
             for i, (kf, val) in enumerate(zip(know_from, values)):
-                know_to = know_from[i + 1] if i + 1 < len(know_from) else pd.NaT
+                know_to = know_from[i + 1] if i + 1 < len(know_from) else None
                 out.append(
                     {
                         "period": period,
                         "value": val,
                         "know_from": kf,
                         "know_to": know_to,
-                        "is_current": pd.isna(know_to),
+                        "is_current": know_to is None,
                     }
                 )
-        return (
-            pd.DataFrame(out)
-            .sort_values(["period", "know_from"])
-            .reset_index(drop=True)
-        )
+        if not out:
+            return pl.DataFrame(
+                schema={
+                    "period": pl.Date,
+                    "value": pl.Float64,
+                    "know_from": pl.Date,
+                    "know_to": pl.Date,
+                    "is_current": pl.Boolean,
+                }
+            )
+        return pl.DataFrame(out).sort(["period", "know_from"])
 
     # ------------------------------------------------------------------ #
-    def vintages(self) -> list[pd.Timestamp]:
-        return sorted(self.frame["vintage_date"].unique())
+    def vintages(self) -> list[date]:
+        return sorted(self.frame["vintage_date"].unique().to_list())
+
+    def n_facts(self) -> int:
+        return self.frame.height
+
+    def n_periods(self) -> int:
+        return self.frame["period"].n_unique()
+
+    def n_vintages(self) -> int:
+        return self.frame["vintage_date"].n_unique()
 
     def __repr__(self) -> str:  # pragma: no cover
         return (
-            f"BitemporalSeries(facts={len(self.frame):,}, "
-            f"periods={self.frame['period'].nunique():,}, "
-            f"vintages={self.frame['vintage_date'].nunique()})"
+            f"BitemporalSeries(facts={self.n_facts():,}, "
+            f"periods={self.n_periods():,}, "
+            f"vintages={self.n_vintages()})"
         )
 
 
@@ -220,11 +283,9 @@ if __name__ == "__main__":
     s = BitemporalSeries.from_csv(csv_path)
     print(s, "\n")
 
-    # The headline: the most famous unemployment number in modern history,
-    # quietly revised after the fact.
     print("April 2020, as known on 2020-06-01 :", s.as_of("2020-04-01", "2020-06-01"))
     print("April 2020, as known on 2025-12-01 :", s.as_of("2020-04-01", "2025-12-01"))
     print("April 2020 total revision          :", s.total_revision("2020-04-01"))
     print()
     print("Revision history for 2017-09:")
-    print(s.revision_history("2017-09-01").to_string(index=False))
+    print(s.revision_history("2017-09-01"))

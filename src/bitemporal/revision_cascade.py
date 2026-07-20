@@ -175,9 +175,7 @@ def shell_cascade() -> DependencyGraph:
     """
     reserves = load_shell_reserves()
     ye2002 = BitemporalSeries(
-        reserves.frame[
-            reserves.frame["period"] == pd.Timestamp("2002-12-31")
-        ].copy()
+        reserves.frame.filter(pl.col("period") == date(2002, 12, 31))
     )
     g = DependencyGraph()
     g.add_source(SourceNode("proved_reserves", ye2002, "2002-12-31", "bn boe"))

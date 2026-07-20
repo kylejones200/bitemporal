@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-import pandas as pd
+import polars as pl
 
 from bitemporal._paths import DATA_DIR
 from bitemporal.fetch_vintages import (
@@ -67,7 +67,7 @@ def alfred_unrate_path() -> Path | None:
     return None
 
 
-def series_from_frame(df: pd.DataFrame) -> BitemporalSeries:
+def series_from_frame(df: pl.DataFrame) -> BitemporalSeries:
     """Build a BitemporalSeries from a tidy frame with flexible value column."""
     cols = {c.lower(): c for c in df.columns}
     period_col = cols.get("period")
@@ -83,39 +83,30 @@ def series_from_frame(df: pd.DataFrame) -> BitemporalSeries:
     if value_col is None:
         raise ValueError("frame needs a value column (unrate/value/...)")
 
-    out = pd.DataFrame(
-        {
-            "period": pd.to_datetime(df[period_col]),
-            "vintage_date": pd.to_datetime(df[vintage_col]),
-            "value": pd.to_numeric(df[value_col], errors="coerce"),
-        }
-    ).dropna(subset=["value"])
-    out = (
-        out.sort_values(["period", "vintage_date"])
-        .drop_duplicates(["period", "vintage_date"], keep="last")
-        .reset_index(drop=True)
+    return BitemporalSeries.from_frame(
+        df, period_col=period_col, vintage_col=vintage_col, value_col=value_col
     )
-    return BitemporalSeries(out)
 
 
 def series_from_csv(path: Path | str) -> BitemporalSeries:
-    return series_from_frame(pd.read_csv(path))
+    return series_from_frame(pl.read_csv(path, try_parse_dates=False))
 
 
 def series_from_path(path: Path | str) -> BitemporalSeries:
     p = Path(path)
     if p.suffix.lower() == ".parquet":
-        return series_from_frame(pd.read_parquet(p))
+        return series_from_frame(pl.read_parquet(p))
     return series_from_csv(p)
 
 
-def _write_cache(df: pd.DataFrame, path: Path) -> None:
+def _write_cache(df: pl.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    out = df.copy()
-    if "value" in out.columns and "unrate" not in out.columns:
-        out = out.rename(columns={"value": "unrate"})
+    out = df
+    cols_lower = {c.lower(): c for c in out.columns}
+    if "value" in cols_lower and "unrate" not in cols_lower:
+        out = out.rename({cols_lower["value"]: "unrate"})
     keep = [c for c in ("period", "vintage_date", "unrate") if c in out.columns]
-    out[keep].to_csv(path, index=False)
+    out.select(keep).write_csv(path)
 
 
 def _meta(series: BitemporalSeries, source: str, path: Path) -> PanelLoad:
@@ -123,9 +114,9 @@ def _meta(series: BitemporalSeries, source: str, path: Path) -> PanelLoad:
         series=series,
         source=source,
         path=path,
-        n_vintages=series.frame["vintage_date"].nunique(),
-        n_periods=series.frame["period"].nunique(),
-        n_facts=len(series.frame),
+        n_vintages=series.n_vintages(),
+        n_periods=series.n_periods(),
+        n_facts=series.n_facts(),
     )
 
 
@@ -152,11 +143,13 @@ def refresh_with_alfred(
         vintage_start=vintage_start,
         batch_size=batch_size,
     )
+    # fetch_vintages still returns a pandas frame (pandas_datareader / ALFRED);
+    # convert at the boundary — panel storage is Polars.
+    panel_pl = pl.from_pandas(panel) if not isinstance(panel, pl.DataFrame) else panel
     path = write_alfred_panel(panel, "UNRATE") if cache else alfred_panel_path("UNRATE")
     if cache:
-        # Mirror into the legacy full-cache CSV so older callers still see it.
-        _write_cache(panel, full_panel_path())
-    return _meta(series_from_frame(panel), "alfred", path)
+        _write_cache(panel_pl, full_panel_path())
+    return _meta(series_from_frame(panel_pl), "alfred", path)
 
 
 def refresh_with_pandas_datareader(cache: bool = True) -> PanelLoad:
@@ -176,26 +169,33 @@ def refresh_with_pandas_datareader(cache: bool = True) -> PanelLoad:
     (``bitemporal fetch --rtdsm``). For ALFRED's complete vintage list, use
     ``refresh_with_alfred`` (requires ``FRED_API_KEY``).
     """
-    demo = pd.read_csv(demo_panel_path())
-    demo_tidy = pd.DataFrame(
-        {
-            "period": pd.to_datetime(demo["period"]),
-            "vintage_date": pd.to_datetime(demo["vintage_date"]),
-            "value": pd.to_numeric(demo["unrate"], errors="coerce"),
-        }
-    ).dropna(subset=["value"])
+    demo = pl.read_csv(demo_panel_path(), try_parse_dates=False)
+    demo_tidy = (
+        demo.select(
+            pl.col("period").cast(pl.Utf8).str.to_date(strict=False).alias("period"),
+            pl.col("vintage_date").cast(pl.Utf8).str.to_date(strict=False).alias("vintage_date"),
+            pl.col("unrate").cast(pl.Float64, strict=False).alias("value"),
+        )
+        .drop_nulls(subset=["value"])
+    )
 
-    current = fetch_current("UNRATE")
-    # Drop any demo facts on the same vintage_date as the live pull so the
-    # live series wins for that knowledge date.
-    live_vd = current["vintage_date"].iloc[0]
-    demo_tidy = demo_tidy[demo_tidy["vintage_date"] != live_vd]
+    current_pd = fetch_current("UNRATE")
+    current = pl.from_pandas(current_pd)
+    # Normalize column names / dtypes.
+    if "value" not in current.columns and "UNRATE" in current.columns:
+        current = current.rename({"UNRATE": "value"})
+    current = current.select(
+        pl.col("period").cast(pl.Date),
+        pl.col("vintage_date").cast(pl.Date),
+        pl.col("value").cast(pl.Float64),
+    )
+    live_vd = current["vintage_date"][0]
+    demo_tidy = demo_tidy.filter(pl.col("vintage_date") != live_vd)
 
     df = (
-        pd.concat([demo_tidy, current], ignore_index=True)
-        .sort_values(["period", "vintage_date"])
-        .drop_duplicates(["period", "vintage_date"], keep="last")
-        .reset_index(drop=True)
+        pl.concat([demo_tidy, current], how="vertical_relaxed")
+        .sort(["period", "vintage_date"])
+        .unique(subset=["period", "vintage_date"], keep="last")
     )
     path = full_panel_path()
     if cache:

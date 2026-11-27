@@ -115,7 +115,9 @@ def test_write_alfred_panel_csv_fallback(tmp_path, monkeypatch):
         path = write_alfred_panel(panel, "UNRATE", prefer_parquet=True)
     assert path.suffix == ".csv"
     assert path.exists()
-    loaded = series_from_frame(pd.read_csv(path))
+    import polars as pl
+
+    loaded = series_from_frame(pl.read_csv(path, try_parse_dates=False))
     assert loaded.as_of("2020-04-01", "2020-06-01") == 14.7
 
 

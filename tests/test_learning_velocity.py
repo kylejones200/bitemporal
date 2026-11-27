@@ -1,68 +1,67 @@
-"""Tests for bitemporal.learning_velocity."""
+"""Tests for bitemporal.learning_velocity (Polars API)."""
 import os
-import numpy as np
-import pandas as pd
-import pytest
+from datetime import date
 
+import polars as pl
+import pytest
 
 from bitemporal import BitemporalSeries
 from bitemporal.reserves import load_shell_reserves
 from bitemporal.learning_velocity import (
-    convergence_curve,
-    half_life,
-    estate_velocity,
     compare_domains,
+    convergence_curve,
+    estate_velocity,
+    half_life,
 )
 
 HERE = os.path.dirname(__file__)
-CSV  = os.path.join(HERE, "..", "data", "unrate_vintages.csv")
+CSV = os.path.join(HERE, "..", "data", "unrate_vintages.csv")
 
-s     = BitemporalSeries.from_csv(CSV)
+s = BitemporalSeries.from_csv(CSV)
 shell = load_shell_reserves()
+
+
+def _shell_ye2002() -> BitemporalSeries:
+    return BitemporalSeries(
+        shell.frame.filter(pl.col("period") == date(2002, 12, 31))
+    )
 
 
 def test_convergence_curve_starts_at_zero():
     curve = convergence_curve(s, "2017-09-01")
-    assert not curve.empty
-    assert curve.iloc[0] == 0.0
+    assert curve.height > 0
+    assert float(curve["frac"][0]) == 0.0
 
 
 def test_convergence_curve_ends_at_one():
     curve = convergence_curve(s, "2017-09-01")
-    assert abs(curve.iloc[-1] - 1.0) < 1e-6
+    assert abs(float(curve["frac"][-1]) - 1.0) < 1e-6
 
 
 def test_convergence_curve_first_lag_is_zero():
     curve = convergence_curve(s, "2017-09-01")
-    assert curve.index[0] == 0
+    assert int(curve["lag_months"][0]) == 0
 
 
 def test_convergence_curve_empty_for_unrevised_period():
-    # 2021-01-01 is present in the panel but never revised.
     # Pick a period that only exists in one vintage value.
     snap = s.snapshot("2018-02-02")
-    all_periods = snap.index.tolist()
-    rev = s.revised_periods()["period"].tolist()
+    all_periods = snap["period"].to_list()
+    rev = s.revised_periods()["period"].to_list()
     unrevised = [p for p in all_periods if p not in rev]
     if unrevised:
-        curve = convergence_curve(s, str(unrevised[0].date()))
-        assert curve.empty
+        curve = convergence_curve(s, unrevised[0].isoformat())
+        assert curve.height == 0
 
 
 def test_convergence_curve_shell_has_four_points():
-    shell_ye2002 = BitemporalSeries(
-        shell.frame[shell.frame["period"] == pd.Timestamp("2002-12-31")].copy()
-    )
-    curve = convergence_curve(shell_ye2002, "2002-12-31")
-    assert len(curve) == 4
+    curve = convergence_curve(_shell_ye2002(), "2002-12-31")
+    assert curve.height == 4
 
 
 def test_convergence_curve_shell_reaches_one():
-    shell_ye2002 = BitemporalSeries(
-        shell.frame[shell.frame["period"] == pd.Timestamp("2002-12-31")].copy()
-    )
-    curve = convergence_curve(shell_ye2002, "2002-12-31")
-    assert abs(curve.iloc[-1] - 1.0) < 1e-6
+    curve = convergence_curve(_shell_ye2002(), "2002-12-31")
+    assert abs(float(curve["frac"][-1]) - 1.0) < 1e-6
 
 
 def test_half_life_positive_for_revised_period():
@@ -73,19 +72,16 @@ def test_half_life_positive_for_revised_period():
 
 def test_half_life_none_for_unrevised_period():
     snap = s.snapshot("2018-02-02")
-    all_periods = snap.index.tolist()
-    rev = s.revised_periods()["period"].tolist()
+    all_periods = snap["period"].to_list()
+    rev = s.revised_periods()["period"].to_list()
     unrevised = [p for p in all_periods if p not in rev]
     if unrevised:
-        hl = half_life(s, str(unrevised[0].date()))
+        hl = half_life(s, unrevised[0].isoformat())
         assert hl is None
 
 
 def test_shell_half_life_under_twelve_months():
-    shell_ye2002 = BitemporalSeries(
-        shell.frame[shell.frame["period"] == pd.Timestamp("2002-12-31")].copy()
-    )
-    hl = half_life(shell_ye2002, "2002-12-31")
+    hl = half_life(_shell_ye2002(), "2002-12-31")
     assert hl is not None
     assert hl <= 12
 
@@ -93,7 +89,7 @@ def test_shell_half_life_under_twelve_months():
 def test_estate_velocity_covers_all_revised_periods():
     ev = estate_velocity(s)
     rev = s.revised_periods()
-    assert len(ev) == len(rev)
+    assert ev.height == rev.height
 
 
 def test_estate_velocity_columns():
@@ -104,11 +100,15 @@ def test_estate_velocity_columns():
 
 def test_compare_domains_includes_both_labels():
     result = compare_domains(s, shell, labels=["UNRATE", "Shell Reserves"])
-    assert set(result["domain"]) == {"UNRATE", "Shell Reserves"}
+    assert set(result["domain"].to_list()) == {"UNRATE", "Shell Reserves"}
 
 
 def test_compare_domains_shell_faster_than_unrate():
     result = compare_domains(s, shell, labels=["UNRATE", "Shell Reserves"])
-    hl_unrate = result.loc[result["domain"] == "UNRATE",    "mean_half_life"].iloc[0]
-    hl_shell  = result.loc[result["domain"] == "Shell Reserves", "mean_half_life"].iloc[0]
+    hl_unrate = float(
+        result.filter(pl.col("domain") == "UNRATE")["median_half_life"][0]
+    )
+    hl_shell = float(
+        result.filter(pl.col("domain") == "Shell Reserves")["median_half_life"][0]
+    )
     assert hl_shell < hl_unrate

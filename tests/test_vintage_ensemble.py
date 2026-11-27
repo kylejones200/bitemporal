@@ -66,5 +66,9 @@ def test_ensemble_snapshot_has_ordered_bands():
 
 def test_ensemble_snapshot_point_matches_series_snapshot():
     snap_ve = ve.ensemble_snapshot("2020-05-08")
-    snap_s  = s.snapshot("2020-05-08")
-    assert abs(snap_ve["point_estimate"].values - snap_s.values).max() < 1e-9
+    snap_s = s.snapshot("2020-05-08")
+    # Align on period and compare point estimates to the series snapshot values.
+    joined = snap_ve.join(snap_s, on="period", how="inner")
+    assert joined.height == snap_ve.height
+    diffs = (joined["point_estimate"] - joined["value"]).abs()
+    assert float(diffs.max()) < 1e-9

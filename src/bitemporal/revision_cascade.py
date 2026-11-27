@@ -32,9 +32,11 @@ Functions:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable, Optional
 
 import pandas as pd
+import polars as pl
 
 from bitemporal._paths import FIGURES_DIR
 from bitemporal.reserves import load_shell_reserves

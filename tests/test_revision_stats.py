@@ -54,7 +54,7 @@ def test_directional_bias_counts_sum_to_total():
 
 def test_autocorrelation_returns_dataframe():
     acf = revision_autocorrelation(s)
-    assert not acf.empty
+    assert acf.height > 0
     assert "lb_pvalue" in acf.columns
 
 
@@ -78,11 +78,11 @@ def test_confidence_band_lower_le_upper():
 def test_confidence_band_symmetric_for_zero_mean():
     band = confidence_band(s, "2020-05-08")
     # q_low and q_high should be symmetric (both ±0.1) for a zero-mean distribution.
-    assert abs(band["q_low"].iloc[0] + band["q_high"].iloc[0]) < 1e-9
+    assert abs(float(band["q_low"][0]) + float(band["q_high"][0])) < 1e-9
 
 
 def test_empty_series_returns_empty():
-    empty = BitemporalSeries(s.frame.iloc[:0].copy())
+    empty = BitemporalSeries(s.frame.clear())
     assert revision_distribution(empty) == {}
     assert directional_bias(empty) == {}
-    assert confidence_band(empty, "2020-05-08").empty
+    assert confidence_band(empty, "2020-05-08").height == 0
